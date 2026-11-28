@@ -33,6 +33,7 @@ import {
   DEMO_DATA_VERSION
 } from './demoData';
 import { parseAndValidateTradePdf } from './pdfParser';
+import { buildSectorMap, OTHER_SECTOR } from './sectors.js';
 import { APP_MODE, signIn, signUp, loadWorkspace, saveWorkspace, savePdf } from './storage.js';
 import ShareDetailGraph from './ShareDetailGraph';
 
@@ -129,6 +130,13 @@ export default function App() {
   const [statementSnapshots, setStatementSnapshots] = useState({});
   const [importedHashes, setImportedHashes] = useState([]);
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [sectorFilter, setSectorFilter] = useState('ALL');
+  const [pinTop, setPinTop] = useState(() => localStorage.getItem('dse_pin_top') !== '0');
+
+  useEffect(() => {
+    document.body.classList.toggle('pin-on', pinTop);
+    localStorage.setItem('dse_pin_top', pinTop ? '1' : '0');
+  }, [pinTop]);
 
   const [pdfsByDate, setPdfsByDate] = useState({});
   const [selectedPdfId, setSelectedPdfId] = useState('');
@@ -489,6 +497,11 @@ export default function App() {
               purchasePower: result.purchasePower,
               statementTotalCost: result.statementTotalCost,
               statementTotalMarketValue: result.statementTotalMarketValue,
+              sectors: result.sectors || [],
+              cashDividends: result.cashDividends || [],
+              cashDividendTotal: result.cashDividendTotal || 0,
+              statementEquity: result.statementEquity,
+              netDepositWithdraw: result.netDepositWithdraw,
               statementRealized: result.statementRealized,
               statementUnrealized: result.statementUnrealized,
               statementNetGain: result.statementNetGain
@@ -985,15 +998,58 @@ export default function App() {
     return { active, soldOut };
   }, [fullShareHoldings]);
 
+  // Sector: ডিকশনারি + Statement-এর Sector table থেকে মিলিয়ে নির্ণয়
+  const sectorMap = useMemo(
+    () => buildSectorMap(latestStatementSnapshot?.holdings || [], latestStatementSnapshot?.sectors || []),
+    [latestStatementSnapshot]
+  );
+  const sectorOf = (sym) =>
+    sectorMap[sym] || buildSectorMap([{ instrument: sym, totalCostWithComm: 0 }], [])[sym] || OTHER_SECTOR;
+
+  const sectorStats = useMemo(() => {
+    const groups = {};
+    for (const r of fullShareHoldings) {
+      const sec = sectorOf(r.instrument);
+      const g = (groups[sec] ||= { name: sec, count: 0, activeCount: 0, invested: 0 });
+      g.count += 1;
+      if (r.remainingQty > 0) {
+        g.activeCount += 1;
+        g.invested += r.activeCost;
+      }
+    }
+    const totalInv = Object.values(groups).reduce((a, g) => a + g.invested, 0);
+    return Object.values(groups)
+      .map((g) => ({ ...g, pct: totalInv > 0 ? (g.invested / totalInv) * 100 : 0 }))
+      .sort((a, b) => b.invested - a.invested);
+  }, [fullShareHoldings, sectorMap]);
+
   const visibleHoldings = useMemo(() => {
-    if (statusFilter === 'ACTIVE') return shareStatusGroups.active;
-    if (statusFilter === 'SOLD') return shareStatusGroups.soldOut;
-    return fullShareHoldings;
-  }, [statusFilter, shareStatusGroups, fullShareHoldings]);
+    let rows = fullShareHoldings;
+    if (statusFilter === 'ACTIVE') rows = shareStatusGroups.active;
+    if (statusFilter === 'SOLD') rows = shareStatusGroups.soldOut;
+    if (sectorFilter !== 'ALL') rows = rows.filter((r) => sectorOf(r.instrument) === sectorFilter);
+    return rows;
+  }, [statusFilter, sectorFilter, shareStatusGroups, fullShareHoldings, sectorMap]);
+
+  const dividendInfo = useMemo(() => {
+    const items = latestStatementSnapshot?.cashDividends || [];
+    const total =
+      latestStatementSnapshot?.cashDividendTotal ?? items.reduce((a, d) => a + Number(d.amount || 0), 0);
+    return { items, total };
+  }, [latestStatementSnapshot]);
+
+  // Statement-এ ট্রেড কমিশনের বাইরে কাটা অন্যান্য চার্জ = (Net Deposit + Net Gain) − Equity
+  const otherFees = useMemo(() => {
+    const snap = latestStatementSnapshot;
+    if (!snap || snap.statementEquity == null || snap.netDepositWithdraw == null || snap.statementNetGain == null)
+      return 0;
+    const v = Number((snap.netDepositWithdraw + snap.statementNetGain - snap.statementEquity).toFixed(2));
+    return v > 0.5 ? v : 0;
+  }, [latestStatementSnapshot]);
 
   const holdingsFooter = useMemo(() => {
     const activeRows = visibleHoldings.filter((r) => r.remainingQty > 0);
-    const useSummary = statusFilter === 'ALL';
+    const useSummary = statusFilter === 'ALL' && sectorFilter === 'ALL';
     return {
       invested: useSummary
         ? portfolioSummary.totalActiveCost
@@ -1006,7 +1062,7 @@ export default function App() {
         ? portfolioSummary.totalNetProfit
         : visibleHoldings.reduce((a, r) => a + r.totalNetProfit, 0)
     };
-  }, [visibleHoldings, statusFilter, portfolioSummary]);
+  }, [visibleHoldings, statusFilter, sectorFilter, portfolioSummary]);
 
   const perDayTrades = useMemo(() => {
     return trades.filter((tr) => {
@@ -1792,10 +1848,10 @@ export default function App() {
           }
         >
           {/* Sticky Top Section on Desktop: KPI Cards + Date/Search/Upload Controls + Tabs */}
-          <div className="lg:sticky lg:top-[4.25rem] z-20 bg-slate-50/95 backdrop-blur-sm pb-2 space-y-3 sm:space-y-4">
-            {/* Top 5 KPI Cards — Always synced to the LATEST PDF date */}
+          <div className={`${pinTop ? 'lg:sticky lg:top-[4.25rem]' : ''} z-20 bg-slate-50/95 backdrop-blur-sm pb-2 space-y-3 sm:space-y-4`}>
+            {/* Top 6 KPI Cards — Always synced to the LATEST PDF date */}
             <section
-              className={`grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 ${showLeftPdf ? 'xl:grid-cols-3' : 'xl:grid-cols-5'}`}
+              className={`grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 ${showLeftPdf ? 'xl:grid-cols-3' : 'xl:grid-cols-3 2xl:grid-cols-6'}`}
             >
               <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm min-w-0">
                 <p className="text-[11px] font-medium text-slate-500 mb-0.5">Active Investor Account</p>
@@ -1903,6 +1959,32 @@ export default function App() {
                 <p className="text-[11px] text-slate-500 mt-0.5 truncate">
                   Cost incl. 0.40% buy commission • Realized after sell commission
                 </p>
+              </div>
+            
+              <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+                <div className="flex items-center justify-between gap-1 mb-0.5">
+                  <p className="text-[11px] font-medium text-slate-500">Cash Dividend Receivable</p>
+                  {dividendInfo.items.length > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-violet-50 text-[10px] font-semibold text-violet-700">
+                      {dividendInfo.items.length} share{dividendInfo.items.length > 1 ? 's' : ''}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xl sm:text-2xl font-bold text-violet-700">৳{fmt(dividendInfo.total)}</p>
+                <div className="mt-0.5 space-y-0.5">
+                  {dividendInfo.items.length === 0 ? (
+                    <p className="text-[11px] text-slate-400 truncate">কোনো ক্যাশ ডিভিডেন্ড পাওনা নেই</p>
+                  ) : (
+                    dividendInfo.items.slice(0, 2).map((d) => (
+                      <p key={d.symbol + d.paymentDate} className="text-[11px] text-slate-500 truncate">
+                        {d.symbol} ৳{fmt(d.amount)} • Pay: {d.paymentDate}
+                      </p>
+                    ))
+                  )}
+                  {dividendInfo.items.length > 2 && (
+                    <p className="text-[11px] text-slate-400">+{dividendInfo.items.length - 2} more</p>
+                  )}
+                </div>
               </div>
             </section>
 
@@ -2142,6 +2224,17 @@ export default function App() {
                 <Filter className="w-4 h-4 shrink-0" />
                 <span>Buying &amp; Selling Summary</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setPinTop((v) => !v)}
+                title="উপরের অংশ স্ক্রলের সময় আটকে রাখুন / ছেড়ে দিন"
+                className={`hidden lg:flex sm:ml-auto px-3.5 py-2.5 rounded-xl text-xs font-semibold items-center gap-2 border transition-all ${pinTop
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+              >
+                <span>{pinTop ? '📌 Top pinned' : '📍 Pin top'}</span>
+              </button>
             </div>
           </div>
 
@@ -2176,6 +2269,25 @@ export default function App() {
                       onClick={() => setStatusFilter(chip.key)}
                       className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${statusFilter === chip.key
                         ? 'bg-[#0B2B4C] text-white border-[#0B2B4C]'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  <span className="text-[11px] font-bold text-slate-600 shrink-0">Sector:</span>
+                  {[{ name: 'ALL', label: 'All Sectors' }, ...sectorStats.map((g) => ({
+                    name: g.name,
+                    label: `${g.name} (${g.count}) • ${g.pct.toFixed(1)}%`
+                  }))].map((chip) => (
+                    <button
+                      key={chip.name}
+                      type="button"
+                      onClick={() => setSectorFilter(chip.name)}
+                      className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${sectorFilter === chip.name
+                        ? 'bg-emerald-600 text-white border-emerald-600'
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                         }`}
                     >
@@ -2221,7 +2333,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="tbl-scroll">
                 <table className="w-full text-left border-collapse min-w-[1180px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
@@ -2279,6 +2391,9 @@ export default function App() {
                               >
                                 {row.status}
                               </span>
+                              <div className="text-[10px] text-slate-400 mt-1 truncate max-w-[150px]">
+                                {sectorOf(row.instrument)}
+                              </div>
                             </td>
                             <td className="py-3.5 px-3 font-medium text-slate-600">{row.group}</td>
                             <td className="py-3.5 px-3 text-right font-mono text-xs">
@@ -2448,7 +2563,7 @@ export default function App() {
                 </p>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="tbl-scroll">
                 <table className="w-full text-left border-collapse min-w-[720px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
@@ -2634,6 +2749,11 @@ export default function App() {
                   <p className="text-xs text-amber-800 mt-1">
                     {summaryTrades.length} Total Orders
                   </p>
+                  {otherFees > 0 && (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Statement-এ কমিশনের বাইরে অন্যান্য চার্জ: ৳{fmt(otherFees)} (account-wide)
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -2690,7 +2810,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
+                <div className="tbl-scroll">
                   <table className="w-full text-left border-collapse min-w-[820px]">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">

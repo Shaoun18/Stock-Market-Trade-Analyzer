@@ -1,3 +1,5 @@
+import { SECTOR_MAP } from './sectors';
+
 // ---------------------------------------------------------------
 // Demo account — সব সংখ্যা নিচের ট্রেড লিস্ট থেকে প্রোগ্রাম দিয়ে হিসাব করা হয়,
 // তাই Holdings, Market Value, Profit/Loss, Cash Balance সবকিছু একে অপরের সাথে মিলবে।
@@ -5,7 +7,7 @@
 // ---------------------------------------------------------------
 
 // ডেমো ডাটা বদলালে এই ভার্সন বাড়ান — তাহলে পুরনো ডেমো ডাটা নিজে থেকে নতুন ডাটায় আপডেট হবে
-export const DEMO_DATA_VERSION = 'demo-v3';
+export const DEMO_DATA_VERSION = 'demo-v4';
 
 export const DEMO_ACCOUNT = {
   uid: 'demo-tanvir-l84419',
@@ -138,8 +140,27 @@ function buildDemoPortfolio() {
   const unrealized = r2(totalMv - totalCost);
   const realized = r2(totalRealized);
 
+  // Sector Wise Investment (Statement-এর মতো): Sector অনুযায়ী Cost-এর যোগফল
+  const sectorTotals = {};
+  for (const h of holdings) {
+    const sec = SECTOR_MAP[h.instrument] || 'MISCELLANEOUS';
+    sectorTotals[sec] = (sectorTotals[sec] || 0) + h.totalCostWithComm;
+  }
+  const sectors = Object.entries(sectorTotals)
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, amount]) => ({ name, amount: r2(amount), pct: r2((amount / totalCost) * 100) }));
+
+  // Cash Dividend Receivable (ডেমো)
+  const cashDividends = [
+    { symbol: 'SQURPHARMA', paymentDate: '2027-01-28', recordDate: '2026-11-24', holding: 50, amount: 100.0 },
+    { symbol: 'CITYBANK', paymentDate: '2027-01-20', recordDate: '2026-11-25', holding: 100, amount: 50.0 }
+  ];
+
   const snapshot = {
     date: STATEMENT_DATE,
+    sectors,
+    cashDividends,
+    cashDividendTotal: r2(cashDividends.reduce((a, d) => a + d.amount, 0)),
     holdings,
     totalDeposit: DEMO_DEPOSIT,
     ledgerBalance: r2(cash),

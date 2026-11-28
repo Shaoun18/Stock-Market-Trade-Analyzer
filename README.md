@@ -53,3 +53,10 @@ Requirements: Node.js 18+, PostgreSQL (localhost:5432)
 - Statement-এর **পরের** Buy/Sell ট্রেড আর হারায় না (Statement + নতুন ট্রেড মিলিয়ে হিসাব)
 - নতুন ইউজারে আগের ইউজারের "imported PDF" হ্যাশ আর জমা থাকে না
 - Demo account-এর সব সংখ্যা এখন ১৮টি ট্রেড থেকে প্রোগ্রাম দিয়ে হিসাব করা (Holdings, Cash, Profit/Loss সব মিলে যায়)
+
+## v5.3 — কী কী নতুন
+- Sticky Table: কলামের হেডার, কোম্পানির নাম কলাম ও TOTAL সারি স্ক্রলের সময় আটকে থাকে (টেবিলের নিজস্ব স্ক্রলবার)। "📌 Top pinned" বাটনে উপরের অংশ আটকে রাখা/ছেড়ে দেওয়া যায়।
+- **Cash Dividend Receivable** কার্ড (Portfolio PDF থেকে)
+- **Sector ফিল্টার** (Bank, Pharma, Engineering…) — PDF-এর "Sector Wise Investment" টেবিল ও নিজস্ব তালিকা মিলিয়ে নির্ণয়
+- Statement-এ ট্রেড কমিশনের বাইরে কাটা অন্যান্য চার্জ (যেমন ৳150) Buying & Selling Summary-তে দেখায়
+- Demo account-এ Cash Dividend ও Sector ডাটা যোগ

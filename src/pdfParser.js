@@ -165,7 +165,7 @@ export async function parseAndValidateTradePdf(file) {
       });
     }
 
-    // Statement-এর নিজস্ব "Total:" সারি (Cost, Market Value, Unrealized) — পয়সার রাউন্ডিং মিসম্যাচ এড়াতে এটাই চূড়ান্ত
+    // Use the statement's own "Total:" row (cost, market value, unrealized) as the authoritative totals to avoid paisa rounding mismatches
     const sumCost = holdings.reduce((a, h) => a + h.totalCostWithComm, 0);
     const sumMv = holdings.reduce((a, h) => a + h.marketValue, 0);
     let statementTotalCost = null;

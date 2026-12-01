@@ -1,12 +1,12 @@
 import { SECTOR_MAP } from './sectors';
 
 // ---------------------------------------------------------------
-// Demo account — সব সংখ্যা নিচের ট্রেড লিস্ট থেকে প্রোগ্রাম দিয়ে হিসাব করা হয়,
-// তাই Holdings, Market Value, Profit/Loss, Cash Balance সবকিছু একে অপরের সাথে মিলবে।
-// কমিশন: প্রতিটি Buy ও Sell-এ 0.40%
+// Demo account: every number below is computed programmatically from the trade list,
+// so Holdings, Market Value, Profit/Loss and Cash Balance always reconcile with each other.
+// Commission: 0.40% on every buy and sell.
 // ---------------------------------------------------------------
 
-// ডেমো ডাটা বদলালে এই ভার্সন বাড়ান — তাহলে পুরনো ডেমো ডাটা নিজে থেকে নতুন ডাটায় আপডেট হবে
+// Bump this version whenever the demo data changes so existing browsers pick up the new data automatically
 export const DEMO_DATA_VERSION = 'demo-v4';
 
 export const DEMO_ACCOUNT = {
@@ -36,18 +36,18 @@ const RAW_TRADES = [
   ['2026-11-13', 'BUY', 'BDTHAIFOOD', 'B', 300, 18.9],
   ['2026-11-17', 'BUY', 'BSRMSTEEL', 'A', 60, 94.2],
   ['2026-11-17', 'BUY', 'DUTCHBANGL', 'A', 150, 47.6],
-  ['2026-11-18', 'SELL', 'SHARPIND', 'Z', 500, 13.6], // সম্পূর্ণ বিক্রি — লাভ
+  ['2026-11-18', 'SELL', 'SHARPIND', 'Z', 500, 13.6], // fully sold (profit)
   ['2026-11-19', 'BUY', 'BRACBANK', 'A', 50, 66.2],
-  ['2026-11-19', 'SELL', 'ROBI', 'A', 40, 30.9], // আংশিক বিক্রি
+  ['2026-11-19', 'SELL', 'ROBI', 'A', 40, 30.9], // partial sale
   ['2026-11-20', 'BUY', 'BSC', 'A', 40, 114.5],
-  ['2026-11-21', 'SELL', 'BDTHAIFOOD', 'B', 300, 18.1], // সম্পূর্ণ বিক্রি — লস
+  ['2026-11-21', 'SELL', 'BDTHAIFOOD', 'B', 300, 18.1], // fully sold (loss)
   ['2026-11-24', 'BUY', 'LHB', 'A', 120, 56.8],
-  ['2026-11-24', 'SELL', 'CITYBANK', 'A', 100, 30.2], // আংশিক বিক্রি
+  ['2026-11-24', 'SELL', 'CITYBANK', 'A', 100, 30.2], // partial sale
   ['2026-11-25', 'BUY', 'NAVANAPHAR', 'B', 80, 44.3],
   ['2026-11-26', 'BUY', 'TITASGAS', 'A', 100, 24.2]
 ];
 
-// সর্বশেষ বাজারদর (বিক্রি হয়ে যাওয়া শেয়ারের দাম = শেষ বিক্রির দাম)
+// Latest market prices (for fully sold shares: the last sell price)
 const LATEST_PRICES = {
   BRACBANK: 67.4,
   CITYBANK: 29.6,
@@ -140,7 +140,7 @@ function buildDemoPortfolio() {
   const unrealized = r2(totalMv - totalCost);
   const realized = r2(totalRealized);
 
-  // Sector Wise Investment (Statement-এর মতো): Sector অনুযায়ী Cost-এর যোগফল
+  // Sector Wise Investment (like the statement): total cost per sector
   const sectorTotals = {};
   for (const h of holdings) {
     const sec = SECTOR_MAP[h.instrument] || 'MISCELLANEOUS';
@@ -150,7 +150,7 @@ function buildDemoPortfolio() {
     .sort((a, b) => b[1] - a[1])
     .map(([name, amount]) => ({ name, amount: r2(amount), pct: r2((amount / totalCost) * 100) }));
 
-  // Cash Dividend Receivable (ডেমো)
+  // Cash Dividend Receivable (demo data)
   const cashDividends = [
     { symbol: 'SQURPHARMA', paymentDate: '2027-01-28', recordDate: '2026-11-24', holding: 50, amount: 100.0 },
     { symbol: 'CITYBANK', paymentDate: '2027-01-20', recordDate: '2026-11-25', holding: 100, amount: 50.0 }

@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------
-// Storage adapter — একই কোডবেজ, দুই ধরনের স্টোরেজ:
-//   PC     (npm run dev / npm run server) → PostgreSQL + পিসির storage/pdfs ফোল্ডার
-//   Mobile (npm run build:mobile)         → ফোনের ব্রাউজার ডাটাবেস (IndexedDB), কোনো সার্ভার/পিসি লাগে না
-// মোড ঠিক হয় VITE_APP_MODE দিয়ে (.env.mobile ফাইলে mobile সেট করা আছে)।
+// Storage adapter: one codebase, two storage back ends.
+//   PC     (npm run dev + npm run server) -> PostgreSQL + PDFs on the PC's disk
+//   Mobile (npm run build:mobile)         -> the phone's browser database (IndexedDB), no server needed
+// The mode is selected by VITE_APP_MODE (set to "mobile" in .env.mobile).
 // ---------------------------------------------------------------
 
 export const APP_MODE = import.meta.env.VITE_APP_MODE === 'mobile' ? 'mobile' : 'pc';
@@ -10,48 +10,60 @@ const API_BASE = 'http://localhost:5000/api';
 
 /* ======================= PC MODE (PostgreSQL) ======================= */
 
+const SESSION_KEY = 'dse_tracker_active_session_v6';
+
+// Read the API session token saved at sign-in
+function getToken() {
+  try {
+    return JSON.parse(localStorage.getItem(SESSION_KEY) || '{}').token || '';
+  } catch {
+    return '';
+  }
+}
+
+async function api(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+    /* non-JSON response */
+  }
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.code = res.status === 401 ? 'AUTH' : 'HTTP';
+    throw err;
+  }
+  return data;
+}
+
+const jsonPost = (body) => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
 const pcStorage = {
-  async signIn(email, password) {
-    const res = await fetch(`${API_BASE}/auth/signin`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'ইমেইল অথবা পাসওয়ার্ড সঠিক নয়।');
-    return data;
+  signIn: (email, password) => api('/auth/signin', jsonPost({ email, password })),
+  signUp: (payload) => api('/auth/signup', jsonPost(payload)),
+  async signOut() {
+    try {
+      await api('/auth/signout', { method: 'POST' });
+    } catch {
+      /* ignore: the local session is cleared anyway */
+    }
   },
-
-  async signUp(payload) {
-    const res = await fetch(`${API_BASE}/auth/signup`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'অ্যাকাউন্ট তৈরি করতে সমস্যা হয়েছে।');
-    return data;
-  },
-
-  async loadWorkspace(uid) {
-    const res = await fetch(`${API_BASE}/workspace/${uid}`);
-    return res.json();
-  },
-
+  loadWorkspace: (uid) => api(`/workspace/${uid}`),
   async saveWorkspace(uid, body) {
-    await fetch(`${API_BASE}/workspace/${uid}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    await api(`/workspace/${uid}`, jsonPost(body));
   },
-
   async savePdf(uid, file) {
     const formData = new FormData();
     formData.append('pdf', file);
-    const res = await fetch(`${API_BASE}/upload-pdf/${uid}`, { method: 'POST', body: formData });
-    const data = await res.json();
-    if (!res.ok || !data.url) throw new Error(data.error || 'PDF upload failed');
+    const data = await api(`/upload-pdf/${uid}`, { method: 'POST', body: formData });
     return { url: data.url };
   },
 };
@@ -97,13 +109,23 @@ async function idb(storeName, mode, fn) {
   });
 }
 
-async function hashPassword(password, salt) {
-  const text = `${salt}:${password}`;
-  if (globalThis.crypto?.subtle) {
-    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+// PBKDF2-SHA256 (150k iterations). The legacy single-round SHA-256 scheme is still accepted and upgraded on login.
+const PBKDF2_ITERATIONS = 150000;
+
+async function hashPassword(password, salt, algo = 'pbkdf2') {
+  const enc = new TextEncoder();
+  if (!globalThis.crypto?.subtle) return `${salt}:${password}`; // very old browsers only
+  if (algo === 'sha256') {
+    const buf = await crypto.subtle.digest('SHA-256', enc.encode(`${salt}:${password}`));
     return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
   }
-  return text; // very old browsers only
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: PBKDF2_ITERATIONS },
+    key,
+    256
+  );
+  return Array.from(new Uint8Array(bits)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 function publicUser(u) {
@@ -119,13 +141,16 @@ function publicUser(u) {
 }
 
 const mobileStorage = {
+  async signOut() {},
   async signUp({ name, clientCode, boId, brokerage, email, password }) {
     const emailLower = email.trim().toLowerCase();
     const existing = await idb('users', 'readonly', (s) => s.index('email').get(emailLower));
     if (existing) throw new Error('এই ইমেইল দিয়ে ইতিমধ্যে অ্যাকাউন্ট খোলা আছে।');
 
     const uid = 'user-' + Date.now();
-    const salt = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
     const user = {
       uid,
       name,
@@ -134,7 +159,8 @@ const mobileStorage = {
       brokerage,
       email: emailLower,
       salt,
-      passwordHash: await hashPassword(password, salt),
+      algo: 'pbkdf2',
+      passwordHash: await hashPassword(password, salt, 'pbkdf2'),
       depositAmount: 0,
     };
     await idb('users', 'readwrite', (s) => s.add(user));
@@ -146,8 +172,15 @@ const mobileStorage = {
 
   async signIn(email, password) {
     const user = await idb('users', 'readonly', (s) => s.index('email').get(email.trim().toLowerCase()));
-    if (!user || (await hashPassword(password, user.salt)) !== user.passwordHash) {
+    const algo = user?.algo || 'sha256';
+    if (!user || (await hashPassword(password, user.salt, algo)) !== user.passwordHash) {
       throw new Error('ইমেইল অথবা পাসওয়ার্ড সঠিক নয়।');
+    }
+    if (algo !== 'pbkdf2') {
+      // Upgrade a legacy hash to PBKDF2 after a successful login
+      user.algo = 'pbkdf2';
+      user.passwordHash = await hashPassword(password, user.salt, 'pbkdf2');
+      await idb('users', 'readwrite', (st) => st.put(user));
     }
     return publicUser(user);
   },
@@ -157,7 +190,7 @@ const mobileStorage = {
     if (!ws) {
       return { trades: [], marketPrices: {}, statementSnapshots: {}, importedHashes: [], pdfsByDate: {} };
     }
-    // সেভ করা PDF ফাইল (Blob) থেকে নতুন ভিউ-লিংক বানানো
+    // Re-create viewable links from the stored PDF blobs
     const pdfsByDate = {};
     for (const [dt, list] of Object.entries(ws.pdfsByDate || {})) {
       if (!Array.isArray(list)) continue;
@@ -183,7 +216,7 @@ const mobileStorage = {
       }
     }
 
-    // blob: লিংক সেভ হয় না — শুধু storageKey রাখা হয়
+    // Temporary blob: URLs are never persisted; only the storageKey is kept
     const cleanPdfs = {};
     for (const [dt, list] of Object.entries(pdfsByDate || {})) {
       const kept = (list || []).filter((e) => e?.storageKey).map(({ url, ...rest }) => rest);
@@ -216,11 +249,12 @@ const impl = APP_MODE === 'mobile' ? mobileStorage : pcStorage;
 
 export const signIn = impl.signIn;
 export const signUp = impl.signUp;
+export const signOut = impl.signOut;
 export const loadWorkspace = impl.loadWorkspace;
 export const saveWorkspace = impl.saveWorkspace;
 export const savePdf = impl.savePdf;
 
-// ব্রাউজার যেন স্টোরেজ ডাটা নিজে থেকে মুছে না ফেলে — সেজন্য "persistent" অনুরোধ
+// Ask the browser not to evict this site's storage automatically
 export async function requestPersistentStorage() {
   try {
     if (APP_MODE === 'mobile' && navigator.storage?.persist) {

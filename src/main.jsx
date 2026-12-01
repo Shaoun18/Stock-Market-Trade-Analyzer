@@ -4,7 +4,7 @@ import App from './App.jsx';
 import './index.css';
 import { APP_MODE, requestPersistentStorage } from './storage.js';
 
-// মোবাইল মোডে: অফলাইন ক্যাশ (service worker) + ডাটা যেন মুছে না যায় সেই অনুরোধ
+// Mobile mode: offline cache (service worker) + request persistent storage so data is not evicted
 if (APP_MODE === 'mobile') {
   requestPersistentStorage();
   if ('serviceWorker' in navigator && import.meta.env.PROD) {

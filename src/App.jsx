@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import {
   TrendingUp,
   LogOut,
@@ -32,10 +32,10 @@ import {
   DEMO_STATEMENT_SNAPSHOTS,
   DEMO_DATA_VERSION
 } from './demoData';
-import { parseAndValidateTradePdf } from './pdfParser';
 import { buildSectorMap, OTHER_SECTOR } from './sectors.js';
-import { APP_MODE, signIn, signUp, loadWorkspace, saveWorkspace, savePdf } from './storage.js';
-import ShareDetailGraph from './ShareDetailGraph';
+import { APP_MODE, signIn, signUp, signOut, loadWorkspace, saveWorkspace, savePdf } from './storage.js';
+// Heavy modules are loaded on demand to keep the first page load fast
+const ShareDetailGraph = lazy(() => import('./ShareDetailGraph'));
 
 const STORAGE_USERS_KEY = 'dse_tracker_users_v6';
 const STORAGE_SESSION_KEY = 'dse_tracker_active_session_v6';
@@ -45,6 +45,9 @@ const STORAGE_MKT_PREFIX = 'dse_tracker_mkt_v6_';
 const STORAGE_STMT_PREFIX = 'dse_tracker_stmt_v6_';
 const STORAGE_HASH_PREFIX = 'dse_tracker_hashes_v7_';
 const STORAGE_DEMO_VERSION_KEY = 'dse_tracker_demo_version';
+
+// Only allow http(s) and blob URLs for PDF links
+const safeUrl = (u) => (typeof u === 'string' && /^(https?:|blob:)/i.test(u) ? u : '');
 
 const fmt = (n) =>
   Number(n || 0).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -129,6 +132,8 @@ export default function App() {
   const [marketPrices, setMarketPrices] = useState({});
   const [statementSnapshots, setStatementSnapshots] = useState({});
   const [importedHashes, setImportedHashes] = useState([]);
+  const workspaceReadyRef = useRef(false);
+  const [loadError, setLoadError] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [sectorFilter, setSectorFilter] = useState('ALL');
   const [pinTop, setPinTop] = useState(() => localStorage.getItem('dse_pin_top') !== '0');
@@ -224,7 +229,10 @@ export default function App() {
     nextPdfMeta,
     nextSnapshots
   ) => {
-    // Demo অ্যাকাউন্ট আগের মতোই ব্রাউজারে থাকবে
+    // Demo accounts keep their data in the browser (localStorage)
+    // Never push data to the server before it has been loaded successfully (prevents overwriting with an empty workspace)
+    if (uid && !uid.startsWith('demo-') && !workspaceReadyRef.current) return;
+
     if (uid && uid.startsWith('demo-')) {
       localStorage.setItem(STORAGE_TRADES_PREFIX + uid, JSON.stringify(nextTrades));
       localStorage.setItem(STORAGE_MKT_PREFIX + uid, JSON.stringify(nextMarketPrices));
@@ -264,6 +272,8 @@ export default function App() {
     let loadedPdfs = {};
     let loadedSnapshots = {};
 
+    workspaceReadyRef.current = false;
+    setLoadError('');
     try {
       if (uid.startsWith('demo-')) {
         loadedTrades = JSON.parse(localStorage.getItem(STORAGE_TRADES_PREFIX + uid) || '[]');
@@ -279,8 +289,16 @@ export default function App() {
         loadedSnapshots = data.statementSnapshots || {};
         setImportedHashes(Array.isArray(data.importedHashes) ? data.importedHashes : []);
       }
+      workspaceReadyRef.current = true;
     } catch (err) {
       console.error('Storage load error:', err);
+      if (err.code === 'AUTH') {
+        localStorage.removeItem(STORAGE_SESSION_KEY);
+        setCurrentUser(null);
+        setAuthError('Your session has expired. Please sign in again.');
+        return;
+      }
+      setLoadError('Could not load your data from the server. Changes will not be saved until the connection is restored — reload the page to retry.');
     }
 
     setTrades(loadedTrades);
@@ -314,7 +332,7 @@ export default function App() {
     }
     localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(users));
 
-    // ডেমো ডাটা (ট্রেড + বাজারদর + Portfolio Statement) — ভার্সন বদলালে নিজে থেকে নতুন ডাটা বসে
+    // Demo data (trades + market prices + portfolio statement): replaced automatically when the demo version changes
     if (localStorage.getItem(STORAGE_DEMO_VERSION_KEY) !== DEMO_DATA_VERSION) {
       const du = DEMO_ACCOUNT.uid;
       localStorage.setItem(STORAGE_TRADES_PREFIX + du, JSON.stringify(INITIAL_DEMO_TRADES));
@@ -419,6 +437,7 @@ export default function App() {
       setPdfsByDate({});
       setStatementSnapshots({});
       setImportedHashes([]);
+      workspaceReadyRef.current = true;
       setSelectedDate(new Date().toISOString().split('T')[0]);
 
       await syncWorkspaceToCloud(newUser.uid, newUser, [], {}, [], {}, {});
@@ -437,6 +456,8 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    await signOut(); // invalidate the server session (token is read from the stored session)
+    workspaceReadyRef.current = false;
     localStorage.removeItem(STORAGE_SESSION_KEY);
     setCurrentUser(null);
     setTrades([]);
@@ -474,6 +495,7 @@ export default function App() {
     try {
       for (const file of files) {
         try {
+          const { parseAndValidateTradePdf } = await import('./pdfParser');
           const result = await parseAndValidateTradePdf(file);
 
           const isDuplicate =
@@ -519,7 +541,7 @@ export default function App() {
           if (currentUser?.uid && !currentUser.uid.startsWith('demo-')) {
             try {
               const saved = await savePdf(currentUser.uid, file);
-              pdfViewUrl = saved.url; // PC: storage/pdfs ফোল্ডারের লিংক | Mobile: ফোনের IndexedDB থেকে
+              pdfViewUrl = saved.url; // PC: link to the storage/pdfs folder | Mobile: served from IndexedDB
               pdfStorageKey = saved.storageKey;
             } catch (storageErr) {
               console.warn('PDF save failed, using temporary blob:', storageErr);
@@ -673,12 +695,29 @@ export default function App() {
 
   const hasAnyUploadedPdf = allUploadedPdfs.length > 0;
 
-  // ALWAYS use the latest chronological Portfolio Statement snapshot so older PDFs never override latest KPIs
+  // The KPI cards and the Full Share table follow the selected date ("as-of" view).
+  // The snapshot in effect is the newest Portfolio Statement dated on or before the selected date.
+  const asOfDate = selectedDate || '9999-12-31';
+  const snapshotDates = useMemo(() => Object.keys(statementSnapshots).sort(), [statementSnapshots]);
   const latestStatementSnapshot = useMemo(() => {
-    const dates = Object.keys(statementSnapshots).sort();
-    if (dates.length === 0) return null;
-    return statementSnapshots[dates[dates.length - 1]];
-  }, [statementSnapshots]);
+    const eligible = snapshotDates.filter((d) => d <= asOfDate);
+    if (eligible.length === 0) return null;
+    return statementSnapshots[eligible[eligible.length - 1]];
+  }, [snapshotDates, statementSnapshots, asOfDate]);
+
+  const asOfTrades = useMemo(() => trades.filter((t) => t.date <= asOfDate), [trades, asOfDate]);
+
+  // Market prices: current prices for the latest date, otherwise the prices printed on that day's statement
+  const asOfPrices = useMemo(() => {
+    const newest = snapshotDates[snapshotDates.length - 1];
+    if (!latestStatementSnapshot || !newest || latestStatementSnapshot.date === newest) return marketPrices;
+    return Object.fromEntries(latestStatementSnapshot.holdings.map((h) => [h.instrument, h.marketPrice]));
+  }, [snapshotDates, latestStatementSnapshot, marketPrices]);
+
+  const latestDataDate = useMemo(() => {
+    const all = [...trades.map((t) => t.date), ...snapshotDates];
+    return all.length ? all.sort()[all.length - 1] : '';
+  }, [trades, snapshotDates]);
 
   const effectiveDepositAmount = useMemo(() => {
     if (latestStatementSnapshot && latestStatementSnapshot.totalDeposit > 0) {
@@ -690,8 +729,8 @@ export default function App() {
   // Exact per-share calculation including BOTH Buying Commission (0.40%) and Selling Commission (0.40%)
   const fullShareHoldings = useMemo(() => {
     const map = {};
-    const chronological = [...trades].sort((a, b) => a.date.localeCompare(b.date));
-    // Portfolio Statement-এর তারিখের পরের ট্রেডগুলো আলাদা করে হিসাবে যোগ হবে (যাতে নতুন Buy/Sell হারিয়ে না যায়)
+    const chronological = [...asOfTrades].sort((a, b) => a.date.localeCompare(b.date));
+    // Trades dated after the statement are added on top of it, so new buys/sells are never lost
     const snapDate = latestStatementSnapshot?.date || null;
 
     for (const tr of chronological) {
@@ -710,7 +749,7 @@ export default function App() {
           buyCommission: 0,
           sellCommission: 0,
           totalCommission: 0,
-          latestMarketPrice: marketPrices[sym] || tr.buyPrice || tr.sellPrice,
+          latestMarketPrice: asOfPrices[sym] || tr.buyPrice || tr.sellPrice,
           buyDates: [],
           sellDates: [],
           realizedProfit: 0,
@@ -743,7 +782,7 @@ export default function App() {
           item.postBuyQty += qty;
           item.postBuyCost += gross + comm;
         }
-        item.latestMarketPrice = marketPrices[sym] || buyRate;
+        item.latestMarketPrice = asOfPrices[sym] || buyRate;
         if (!item.buyDates.includes(tr.date)) {
           item.buyDates.push(tr.date);
         }
@@ -772,7 +811,7 @@ export default function App() {
         item.totalSellNetProceeds += sellNetProceeds;
         item.realizedProfit += sellNetProceeds - costOfSoldSharesWithComm;
         item.latestMarketPrice =
-          item.remainingQty === 0 ? sellRate : marketPrices[sym] || sellRate;
+          item.remainingQty === 0 ? sellRate : asOfPrices[sym] || sellRate;
 
         if (!item.sellDates.includes(tr.date)) {
           item.sellDates.push(tr.date);
@@ -826,10 +865,10 @@ export default function App() {
             it.statementMarketValue = h.marketValue;
             it.statementUnrealized = h.unrealizedGainLoss;
           } else {
-            // Statement-এর পরে নতুন ট্রেড হয়েছে → Statement + নতুন ট্রেড মিলিয়ে হিসাব
+            // The statement is older than some trades: combine the statement with the newer trades
             const rawCost = h.totalCostWithComm + it.postBuyCost - it.postSellQty * h.avgCostWithComm;
             const activeCost = remaining > 0 ? Math.max(0, rawCost) : 0;
-            it.latestMarketPrice = marketPrices[sym] || h.marketPrice;
+            it.latestMarketPrice = asOfPrices[sym] || h.marketPrice;
             it.statementAvgCost = remaining > 0 ? activeCost / remaining : h.avgCostWithComm;
             it.statementActiveCost = activeCost;
             it.statementMarketValue = remaining * it.latestMarketPrice;
@@ -906,15 +945,15 @@ export default function App() {
       .filter((row) =>
         row.instrument.toLowerCase().includes(searchQuery.trim().toLowerCase())
       );
-  }, [trades, marketPrices, latestStatementSnapshot, searchQuery]);
+  }, [asOfTrades, asOfPrices, latestStatementSnapshot, searchQuery]);
 
-  // Statement-এর পরে কোনো নতুন ট্রেড আছে কিনা
+  // Whether any trade exists after the statement date
   const hasPostSnapshotTrades = useMemo(() => {
     if (!latestStatementSnapshot) return false;
-    return trades.some((t) => t.date > latestStatementSnapshot.date);
-  }, [trades, latestStatementSnapshot]);
+    return asOfTrades.some((t) => t.date > latestStatementSnapshot.date);
+  }, [asOfTrades, latestStatementSnapshot]);
 
-  // Top KPI cards strictly bound to the latest PDF statement & chronological trades
+  // Top KPI cards strictly bound to the latest PDF statement & chronological asOfTrades
   const portfolioSummary = useMemo(() => {
     let sumCost = 0;
     let sumMarketValue = 0;
@@ -928,8 +967,8 @@ export default function App() {
       computedUnrealized += row.unrealizedProfit;
     }
 
-    // প্রতিটি সারি আলাদাভাবে রাউন্ড হওয়ায় যোগফলে ০.০১ মিসম্যাচ হতে পারে।
-    // তাই Statement-এর নিজস্ব Total (বা Market Value − Unrealized) থাকলে সেটাই ব্যবহার হয় — PDF-এর সাথে হুবহু মিলবে।
+    // Each row is rounded individually, so the sum of rows can differ by 0.01.
+    // Prefer the statement's own total (or market value minus unrealized) so totals match the PDF exactly.
     let totalActiveCost = sumCost;
     let totalActiveMarketValue = sumMarketValue;
     const snap = latestStatementSnapshot;
@@ -963,16 +1002,17 @@ export default function App() {
       totalActiveCost: Number(totalActiveCost.toFixed(2)),
       totalActiveMarketValue: Number(totalActiveMarketValue.toFixed(2)),
       totalNetProfit,
-      netPct
+      netPct,
+      reconciled: totalActiveCost !== sumCost || totalActiveMarketValue !== sumMarketValue
     };
   }, [fullShareHoldings, latestStatementSnapshot, searchQuery, hasPostSnapshotTrades]);
 
-  // Account Balance (Cash): Statement-এর Ledger Balance + Statement-এর পরের ট্রেডের নগদ প্রভাব
+  // Account Balance (Cash): statement ledger balance + cash effect of trades after the statement
   const cashBalanceInfo = useMemo(() => {
     if (!latestStatementSnapshot || typeof latestStatementSnapshot.ledgerBalance !== 'number') return null;
     let amount = latestStatementSnapshot.ledgerBalance;
     let adjusted = false;
-    for (const t of trades) {
+    for (const t of asOfTrades) {
       if (t.date > latestStatementSnapshot.date) {
         const gross = Number(t.qty) * Number(t.type === 'BUY' ? t.buyPrice : t.sellPrice);
         const comm = Number(t.commission) > 0 ? Number(t.commission) : gross * COMM_RATE;
@@ -989,7 +1029,7 @@ export default function App() {
           ? latestStatementSnapshot.purchasePower
           : null
     };
-  }, [latestStatementSnapshot, trades]);
+  }, [latestStatementSnapshot, asOfTrades]);
 
   // Current (holding) vs Sold-out shares
   const shareStatusGroups = useMemo(() => {
@@ -998,7 +1038,7 @@ export default function App() {
     return { active, soldOut };
   }, [fullShareHoldings]);
 
-  // Sector: ডিকশনারি + Statement-এর Sector table থেকে মিলিয়ে নির্ণয়
+  // Sector: built-in dictionary plus matching against the statement's sector table
   const sectorMap = useMemo(
     () => buildSectorMap(latestStatementSnapshot?.holdings || [], latestStatementSnapshot?.sectors || []),
     [latestStatementSnapshot]
@@ -1038,7 +1078,7 @@ export default function App() {
     return { items, total };
   }, [latestStatementSnapshot]);
 
-  // Statement-এ ট্রেড কমিশনের বাইরে কাটা অন্যান্য চার্জ = (Net Deposit + Net Gain) − Equity
+  // Other charges deducted outside trade commission = (Net Deposit + Net Gain) - Equity
   const otherFees = useMemo(() => {
     const snap = latestStatementSnapshot;
     if (!snap || snap.statementEquity == null || snap.netDepositWithdraw == null || snap.statementNetGain == null)
@@ -1049,20 +1089,31 @@ export default function App() {
 
   const holdingsFooter = useMemo(() => {
     const activeRows = visibleHoldings.filter((r) => r.remainingQty > 0);
-    const useSummary = statusFilter === 'ALL' && sectorFilter === 'ALL';
-    return {
-      invested: useSummary
-        ? portfolioSummary.totalActiveCost
-        : activeRows.reduce((a, r) => a + r.activeCost, 0),
-      value: useSummary
-        ? portfolioSummary.totalActiveMarketValue
-        : activeRows.reduce((a, r) => a + r.activeMarketValue, 0),
-      commission: visibleHoldings.reduce((a, r) => a + r.totalCommission, 0),
-      net: useSummary
-        ? portfolioSummary.totalNetProfit
-        : visibleHoldings.reduce((a, r) => a + r.totalNetProfit, 0)
-    };
-  }, [visibleHoldings, statusFilter, sectorFilter, portfolioSummary]);
+    const sumInvested = activeRows.reduce((a, r) => a + r.activeCost, 0);
+    const sumValue = activeRows.reduce((a, r) => a + r.activeMarketValue, 0);
+    const sumNet = visibleHoldings.reduce((a, r) => a + r.totalNetProfit, 0);
+    const commission = visibleHoldings.reduce((a, r) => a + r.totalCommission, 0);
+
+    // Use the statement's own totals whenever the visible rows are exactly the whole portfolio (or all current holdings)
+    if (sectorFilter === 'ALL' && statusFilter === 'ALL') {
+      return {
+        invested: portfolioSummary.totalActiveCost,
+        value: portfolioSummary.totalActiveMarketValue,
+        commission,
+        net: portfolioSummary.totalNetProfit
+      };
+    }
+    if (sectorFilter === 'ALL' && statusFilter === 'ACTIVE' && portfolioSummary.reconciled && latestStatementSnapshot) {
+      const realizedActive = activeRows.reduce((a, r) => a + r.realizedProfit, 0);
+      return {
+        invested: portfolioSummary.totalActiveCost,
+        value: portfolioSummary.totalActiveMarketValue,
+        commission,
+        net: Number(((latestStatementSnapshot.statementUnrealized ?? sumNet) + realizedActive).toFixed(2))
+      };
+    }
+    return { invested: sumInvested, value: sumValue, commission, net: sumNet };
+  }, [visibleHoldings, statusFilter, sectorFilter, portfolioSummary, latestStatementSnapshot]);
 
   const perDayTrades = useMemo(() => {
     return trades.filter((tr) => {
@@ -1811,7 +1862,7 @@ export default function App() {
 
                 {APP_MODE === 'mobile' && (
                   <a
-                    href={activePdfToDisplay.url}
+                    href={safeUrl(activePdfToDisplay.url)}
                     target="_blank"
                     rel="noreferrer"
                     className="mx-3 mb-2 text-center text-xs font-bold text-emerald-700 border border-emerald-200 bg-emerald-50 rounded-lg py-2"
@@ -1821,7 +1872,7 @@ export default function App() {
                 )}
                 <iframe
                   key={`${selectedDate}-${activePdfToDisplay.id}`}
-                  src={activePdfToDisplay.url}
+                  src={safeUrl(activePdfToDisplay.url)}
                   title={`Trade PDF - ${activePdfToDisplay.name}`}
                   className="w-full flex-1 border-0 min-h-0"
                 />
@@ -1849,7 +1900,13 @@ export default function App() {
         >
           {/* Sticky Top Section on Desktop: KPI Cards + Date/Search/Upload Controls + Tabs */}
           <div className={`${pinTop ? 'lg:sticky lg:top-[4.25rem]' : ''} z-20 bg-slate-50/95 backdrop-blur-sm pb-2 space-y-3 sm:space-y-4`}>
-            {/* Top 6 KPI Cards — Always synced to the LATEST PDF date */}
+            {loadError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
+                {loadError}
+              </div>
+            )}
+
+            {/* Top 6 KPI Cards — follow the selected date */}
             <section
               className={`grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 ${showLeftPdf ? 'xl:grid-cols-3' : 'xl:grid-cols-3 2xl:grid-cols-6'}`}
             >
@@ -1866,7 +1923,7 @@ export default function App() {
                 <div className="flex items-center justify-between gap-1 mb-0.5">
                   <p className="text-[11px] font-medium text-slate-500">Total Deposit Amount</p>
                   <span className="px-2 py-0.5 rounded bg-emerald-50 text-[10px] font-semibold text-emerald-700 truncate">
-                    {latestStatementSnapshot ? `Latest: ${latestStatementSnapshot.date}` : 'PDF Verified'}
+                    {latestStatementSnapshot ? `As of: ${latestStatementSnapshot.date}` : 'PDF Verified'}
                   </span>
                 </div>
                 <p className="text-xl sm:text-2xl font-bold text-emerald-600">
@@ -2249,6 +2306,11 @@ export default function App() {
                   <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 text-xs font-semibold">
                     {fullShareHoldings.length} Companies
                   </span>
+                {selectedDate && latestDataDate && selectedDate < latestDataDate && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold">
+                    Historical view: as of {selectedDate}
+                  </span>
+                )}
                 </div>
                 <p className="text-xs text-slate-500">
                   Buy + Sell ০.৪০% কমিশন সমন্বয়কৃত লাভ-লস এবং Details Graph দেখতে শেয়ারে ক্লিক করুন
@@ -2520,7 +2582,7 @@ export default function App() {
                   {visibleHoldings.length > 0 && (
                     <tfoot>
                       <tr className="bg-slate-50 border-t-2 border-slate-200 text-sm font-bold text-slate-800">
-                        <td className="py-3.5 px-4" colSpan={6}>
+                        <td className="py-3.5 px-4" colSpan={7}>
                           TOTAL <span className="text-[11px] font-medium text-slate-500">(Buy Cost &amp; Market Value = current holdings only)</span>
                         </td>
                         <td className="py-3.5 px-3 text-right">৳{fmt(holdingsFooter.invested)}</td>
@@ -2539,10 +2601,12 @@ export default function App() {
                 </table>
               </div>
 
-              <ShareDetailGraph
+              <Suspense fallback={null}>
+                <ShareDetailGraph
                 shareRow={activeShareForGraph}
                 onClose={() => setSelectedChartSymbol(null)}
               />
+              </Suspense>
             </section>
           )}
 

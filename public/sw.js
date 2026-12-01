@@ -1,4 +1,4 @@
-// Offline cache — একবার অনলাইনে খুললে পরে ইন্টারনেট ছাড়াই অ্যাপ চলবে
+// Offline cache: once opened online, the app keeps working without internet
 const CACHE = 'dse-tracker-v1';
 const PRECACHE = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
@@ -24,7 +24,7 @@ self.addEventListener('fetch', (event) => {
   const isHashedAsset = req.url.includes('/assets/');
 
   if (isHashedAsset) {
-    // hash-যুক্ত ফাইল কখনো বদলায় না → cache-first
+    // Hashed files never change -> cache-first
     event.respondWith(
       caches.match(req).then(
         (hit) =>
@@ -39,7 +39,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // বাকি সব (index, ফন্ট ইত্যাদি) → network-first, অফলাইনে cache
+  // Everything else (index, fonts, etc.) -> network-first, falling back to the cache when offline
   event.respondWith(
     fetch(req)
       .then((res) => {

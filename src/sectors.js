@@ -1,4 +1,4 @@
-// DSE symbol → sector (Portfolio Statement-এর Sector নামের সাথে মিল রাখা হয়েছে)
+// DSE symbol -> sector (names match the Portfolio Statement's sector labels)
 const L = (sector, list) => Object.fromEntries(list.split(' ').map((s) => [s, sector]));
 
 export const SECTOR_MAP = {
@@ -20,8 +20,9 @@ export const SECTOR_MAP = {
 export const OTHER_SECTOR = 'OTHER / UNCLASSIFIED';
 
 /**
- * holdings: Portfolio Statement-এর holdings, sectorRows: Statement-এর "Sector Wise Investment" সারি।
- * প্রথমে ডিকশনারি, তারপর যেসব শেয়ার ডিকশনারিতে নেই সেগুলো Statement-এর Sector-অঙ্কের সাথে মিলিয়ে নির্ণয়।
+ * holdings: holdings from the Portfolio Statement; sectorRows: the statement's "Sector Wise Investment" rows.
+ * Step 1: built-in dictionary. Step 2: shares missing from the dictionary are matched against the
+ * statement's sector amounts (subset-sum on total cost) to infer their sector.
  */
 export function buildSectorMap(holdings = [], sectorRows = []) {
   const map = {};

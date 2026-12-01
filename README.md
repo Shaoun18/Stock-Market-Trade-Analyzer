@@ -1,4 +1,4 @@
-# DSE Multi-Brokerage Portfolio & Profit-Loss Tracker (v5.2 – PC + Mobile)
+# DSE Multi-Brokerage Portfolio & Profit-Loss Tracker (v5.4 – PC + Mobile)
 
 একই কোডবেজ, দুই ভার্সন:
 
@@ -60,3 +60,15 @@ Requirements: Node.js 18+, PostgreSQL (localhost:5432)
 - **Sector ফিল্টার** (Bank, Pharma, Engineering…) — PDF-এর "Sector Wise Investment" টেবিল ও নিজস্ব তালিকা মিলিয়ে নির্ণয়
 - Statement-এ ট্রেড কমিশনের বাইরে কাটা অন্যান্য চার্জ (যেমন ৳150) Buying & Selling Summary-তে দেখায়
 - Demo account-এ Cash Dividend ও Sector ডাটা যোগ
+
+## v5.4 — Security, performance and date-wise view
+- **Date-wise KPI cards & table:** picking a date shows the portfolio as of that date (the Portfolio Statement in effect on that day + trades up to it). A "Historical view" badge appears for older dates.
+- **Footer alignment fixed:** the TOTAL row now lines up under its columns; totals use the statement's own figures.
+- **Security (PC server):** hashed passwords (scrypt; old plain-text passwords are upgraded on first login), session tokens on every API call, per-user access checks, PDF-only uploads with random file names, rate-limited login, strict CORS, server bound to 127.0.0.1, generic error messages.
+- **Security (frontend):** Content-Security-Policy in production builds, PDF links restricted to http(s)/blob, mobile passwords hashed with PBKDF2.
+- **Data safety:** the app no longer pushes data to the server if loading it failed (prevents overwriting your data with an empty workspace).
+- **Performance:** the PDF parser and the graph load on demand; the first page load is ~4x smaller.
+- All code comments are now in English.
+
+Optional environment variables for the PC server: `PGUSER`, `PGHOST`, `PGDATABASE`, `PGPASSWORD`, `PGPORT`, `PORT`, `ALLOWED_ORIGINS`.
+After updating from an older version, sign in once again (sessions are now token-based).

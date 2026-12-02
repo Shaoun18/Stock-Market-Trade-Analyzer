@@ -130,8 +130,13 @@ export async function parseAndValidateTradePdf(file) {
       cleanedText.match(/Deposit\s*:\s*([\d,]+\.\d{2})/i);
     const totalDeposit = depositMatch ? parseNum(depositMatch[1]) : 0;
 
-    const ledgerMatch = cleanedText.match(/Ledger Balance\/\(Liabilities\)\s*:\s*([\d,]+\.\d{2})/i);
+    const ledgerMatch = cleanedText.match(/Ledger Balance\s*\/?\s*\(?\s*Liabilities\s*\)?\s*:\s*(\(?[\d,]+\.\d{2}\)?)/i);
     const ledgerBalance = ledgerMatch ? parseNum(ledgerMatch[1]) : 0;
+
+    const availableMatch = cleanedText.match(/Available Balance\s*\(?\s*Loan\s*\)?\s*:\s*(\(?[\d,]+\.\d{2}\)?)/i);
+    const availableBalance = availableMatch ? parseNum(availableMatch[1]) : null;
+    const purchasePowerMatch = cleanedText.match(/Purchase Power\s*:\s*(\(?[\d,]+\.\d{2}\)?)/i);
+    const purchasePower = purchasePowerMatch ? parseNum(purchasePowerMatch[1]) : null;
 
     const realizedMatch = cleanedText.match(/Realized Gain\/\(Loss\)\s*:\s*(\(?[\d,]+\.\d{2}\)?)/i);
     const unrealizedMatch = cleanedText.match(/Unrealized Gain\/\(Loss\)\s*:\s*(\(?[\d,]+\.\d{2}\)?)/i);
@@ -160,6 +165,55 @@ export async function parseAndValidateTradePdf(file) {
       });
     }
 
+    // Use the statement's own "Total:" row (cost, market value, unrealized) as the authoritative totals to avoid paisa rounding mismatches
+    const sumCost = holdings.reduce((a, h) => a + h.totalCostWithComm, 0);
+    const sumMv = holdings.reduce((a, h) => a + h.marketValue, 0);
+    let statementTotalCost = null;
+    let statementTotalMarketValue = null;
+    const totalRowRegex = /Total\s*:?\s*([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+(\(?[\d,]+\.\d{2}\)?)/gi;
+    let tm;
+    while ((tm = totalRowRegex.exec(cleanedText)) !== null) {
+      const c = parseNum(tm[1]);
+      const mv = parseNum(tm[2]);
+      if (holdings.length > 0 && Math.abs(c - sumCost) < 1 && Math.abs(mv - sumMv) < 1) {
+        statementTotalCost = c;
+        statementTotalMarketValue = mv;
+      }
+    }
+
+    // Sector Wise Investment table
+    const sectors = [];
+    const secStart = cleanedText.search(/Sector Wise Investment/i);
+    if (secStart >= 0) {
+      const secEnd = cleanedText.indexOf('Total:', secStart);
+      const secText = cleanedText.slice(secStart, secEnd > secStart ? secEnd : undefined);
+      const secRegex = /([A-Z][A-Z &,.\-\/]*?[A-Z])\s+([\d,]+\.\d{2})\s+(\d+\.\d{2})/g;
+      let sm;
+      while ((sm = secRegex.exec(secText)) !== null) {
+        sectors.push({ name: sm[1].trim(), amount: parseNum(sm[2]), pct: parseNum(sm[3]) });
+      }
+    }
+
+    // Cash Dividend Receivable table
+    const cashDividends = [];
+    const divRegex = /\b([A-Z][A-Z0-9]{1,14})\s+(\d{1,2}-[A-Za-z]{3}-\d{4})\s+(\d{1,2}-[A-Za-z]{3}-\d{4})\s+(\d+)\s+([\d,]+\.\d{2})/g;
+    let dm;
+    while ((dm = divRegex.exec(cleanedText)) !== null) {
+      cashDividends.push({
+        symbol: dm[1],
+        paymentDate: parseBrokerDate(dm[2]),
+        recordDate: parseBrokerDate(dm[3]),
+        holding: parseInt(dm[4], 10),
+        amount: parseNum(dm[5])
+      });
+    }
+    const cashDividendTotal = Number(cashDividends.reduce((a, d) => a + d.amount, 0).toFixed(2));
+
+    const equityMatch = cleanedText.match(/(?<!Marginable )\bEquity\s*:\s*([\d,]+\.\d{2})/);
+    const statementEquity = equityMatch ? parseNum(equityMatch[1]) : null;
+    const netDepMatch = cleanedText.match(/Net Deposit\/Withdraw\s*:\s*(\(?[\d,]+\.\d{2}\)?)/i);
+    const netDepositWithdraw = netDepMatch ? parseNum(netDepMatch[1]) : null;
+
     const docFingerprint = `${fileHash}|PORTFOLIO|${clientCode}|${statementDate}|${holdings.length}`;
 
     return {
@@ -171,6 +225,15 @@ export async function parseAndValidateTradePdf(file) {
       clientCode,
       totalDeposit,
       ledgerBalance,
+      availableBalance,
+      purchasePower,
+      statementTotalCost,
+      statementTotalMarketValue,
+      sectors,
+      cashDividends,
+      cashDividendTotal,
+      statementEquity,
+      netDepositWithdraw,
       statementRealized,
       statementUnrealized,
       statementNetGain,

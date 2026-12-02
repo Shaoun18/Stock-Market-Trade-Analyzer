@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import {
   TrendingUp,
   LogOut,
@@ -25,25 +25,17 @@ import {
   ChevronLeft,
   ChevronRight
 } from 'lucide-react';
-import { DEMO_ACCOUNT, INITIAL_DEMO_TRADES } from './demoData';
-import { parseAndValidateTradePdf } from './pdfParser';
 import {
-  auth,
-  db,
-  storage,
-  isFirebaseConfigured,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signOut,
-  onAuthStateChanged,
-  doc,
-  getDoc,
-  setDoc,
-  ref,
-  uploadBytes,
-  getDownloadURL
-} from './firebase';
-import ShareDetailGraph from './ShareDetailGraph';
+  DEMO_ACCOUNT,
+  INITIAL_DEMO_TRADES,
+  DEMO_MARKET_PRICES,
+  DEMO_STATEMENT_SNAPSHOTS,
+  DEMO_DATA_VERSION
+} from './demoData';
+import { buildSectorMap, OTHER_SECTOR } from './sectors.js';
+import { APP_MODE, signIn, signUp, signOut, loadWorkspace, saveWorkspace, savePdf } from './storage.js';
+// Heavy modules are loaded on demand to keep the first page load fast
+const ShareDetailGraph = lazy(() => import('./ShareDetailGraph'));
 
 const STORAGE_USERS_KEY = 'dse_tracker_users_v6';
 const STORAGE_SESSION_KEY = 'dse_tracker_active_session_v6';
@@ -51,6 +43,14 @@ const STORAGE_TRADES_PREFIX = 'dse_tracker_trades_v6_';
 const STORAGE_PDF_MAP_PREFIX = 'dse_tracker_pdf_map_v6_';
 const STORAGE_MKT_PREFIX = 'dse_tracker_mkt_v6_';
 const STORAGE_STMT_PREFIX = 'dse_tracker_stmt_v6_';
+const STORAGE_HASH_PREFIX = 'dse_tracker_hashes_v7_';
+const STORAGE_DEMO_VERSION_KEY = 'dse_tracker_demo_version';
+
+// Only allow http(s) and blob URLs for PDF links
+const safeUrl = (u) => (typeof u === 'string' && /^(https?:|blob:)/i.test(u) ? u : '');
+
+const fmt = (n) =>
+  Number(n || 0).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const COMM_RATE = 0.004; // 40 paisa per 100 Tk (0.40%)
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -131,13 +131,17 @@ export default function App() {
   const [trades, setTrades] = useState([]);
   const [marketPrices, setMarketPrices] = useState({});
   const [statementSnapshots, setStatementSnapshots] = useState({});
-  const [importedHashes, setImportedHashes] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('dse_imported_pdf_hashes_v6') || '[]');
-    } catch {
-      return [];
-    }
-  });
+  const [importedHashes, setImportedHashes] = useState([]);
+  const workspaceReadyRef = useRef(false);
+  const [loadError, setLoadError] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [sectorFilter, setSectorFilter] = useState('ALL');
+  const [pinTop, setPinTop] = useState(() => localStorage.getItem('dse_pin_top') !== '0');
+
+  useEffect(() => {
+    document.body.classList.toggle('pin-on', pinTop);
+    localStorage.setItem('dse_pin_top', pinTop ? '1' : '0');
+  }, [pinTop]);
 
   const [pdfsByDate, setPdfsByDate] = useState({});
   const [selectedPdfId, setSelectedPdfId] = useState('');
@@ -225,42 +229,39 @@ export default function App() {
     nextPdfMeta,
     nextSnapshots
   ) => {
-    localStorage.setItem(STORAGE_TRADES_PREFIX + uid, JSON.stringify(nextTrades));
-    localStorage.setItem(STORAGE_MKT_PREFIX + uid, JSON.stringify(nextMarketPrices));
-    localStorage.setItem(STORAGE_STMT_PREFIX + uid, JSON.stringify(nextSnapshots || {}));
-    localStorage.setItem('dse_imported_pdf_hashes_v6', JSON.stringify(nextHashes));
+    // Demo accounts keep their data in the browser (localStorage)
+    // Never push data to the server before it has been loaded successfully (prevents overwriting with an empty workspace)
+    if (uid && !uid.startsWith('demo-') && !workspaceReadyRef.current) return;
+
+    if (uid && uid.startsWith('demo-')) {
+      localStorage.setItem(STORAGE_TRADES_PREFIX + uid, JSON.stringify(nextTrades));
+      localStorage.setItem(STORAGE_MKT_PREFIX + uid, JSON.stringify(nextMarketPrices));
+      localStorage.setItem(STORAGE_STMT_PREFIX + uid, JSON.stringify(nextSnapshots || {}));
+      localStorage.setItem(STORAGE_HASH_PREFIX + uid, JSON.stringify(nextHashes));
+      return;
+    }
 
     const serializablePdfMeta = {};
     for (const [dt, list] of Object.entries(nextPdfMeta || {})) {
       if (Array.isArray(list)) {
-        const persistent = list.filter((entry) => entry && entry.url && !entry.url.startsWith('blob:'));
+        const persistent = list.filter((entry) => entry && entry.url && (entry.storageKey || !entry.url.startsWith('blob:')));
         if (persistent.length > 0) {
           serializablePdfMeta[dt] = persistent;
         }
       }
     }
-    if (Object.keys(serializablePdfMeta).length > 0) {
-      localStorage.setItem(STORAGE_PDF_MAP_PREFIX + uid, JSON.stringify(serializablePdfMeta));
-    }
 
-    if (isFirebaseConfigured && db && uid && !uid.startsWith('demo-')) {
-      try {
-        await setDoc(
-          doc(db, 'users', uid),
-          {
-            profile: userProfile,
-            trades: nextTrades,
-            marketPrices: nextMarketPrices,
-            statementSnapshots: nextSnapshots || {},
-            importedHashes: nextHashes,
-            pdfsByDate: serializablePdfMeta,
-            updatedAt: new Date().toISOString()
-          },
-          { merge: true }
-        );
-      } catch (err) {
-        console.error('Firestore sync error:', err);
-      }
+    try {
+      await saveWorkspace(uid, {
+        profile: userProfile,
+        trades: nextTrades,
+        marketPrices: nextMarketPrices,
+        statementSnapshots: nextSnapshots || {},
+        importedHashes: nextHashes,
+        pdfsByDate: serializablePdfMeta,
+      });
+    } catch (err) {
+      console.error('Storage sync error:', err);
     }
   };
 
@@ -271,52 +272,33 @@ export default function App() {
     let loadedPdfs = {};
     let loadedSnapshots = {};
 
+    workspaceReadyRef.current = false;
+    setLoadError('');
     try {
-      loadedTrades = JSON.parse(localStorage.getItem(STORAGE_TRADES_PREFIX + uid) || '[]');
-      loadedMkt = JSON.parse(localStorage.getItem(STORAGE_MKT_PREFIX + uid) || '{}');
-      loadedPdfs = normalizePdfMap(JSON.parse(localStorage.getItem(STORAGE_PDF_MAP_PREFIX + uid) || '{}'));
-      loadedSnapshots = JSON.parse(localStorage.getItem(STORAGE_STMT_PREFIX + uid) || '{}');
-    } catch {
-      loadedTrades = [];
-    }
-
-    if (isFirebaseConfigured && db && !uid.startsWith('demo-')) {
-      try {
-        const snap = await getDoc(doc(db, 'users', uid));
-        if (snap.exists()) {
-          const cloudData = snap.data();
-          if (cloudData.profile) {
-            userObj = { ...userObj, ...cloudData.profile };
-            setCurrentUser(userObj);
-            localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(userObj));
-          }
-          if (Array.isArray(cloudData.trades)) {
-            loadedTrades = cloudData.trades;
-            localStorage.setItem(STORAGE_TRADES_PREFIX + uid, JSON.stringify(loadedTrades));
-          }
-          if (cloudData.marketPrices) {
-            loadedMkt = cloudData.marketPrices;
-            localStorage.setItem(STORAGE_MKT_PREFIX + uid, JSON.stringify(loadedMkt));
-          }
-          if (cloudData.statementSnapshots) {
-            loadedSnapshots = cloudData.statementSnapshots;
-            localStorage.setItem(STORAGE_STMT_PREFIX + uid, JSON.stringify(loadedSnapshots));
-          }
-          if (Array.isArray(cloudData.importedHashes)) {
-            setImportedHashes(cloudData.importedHashes);
-            localStorage.setItem('dse_imported_pdf_hashes_v6', JSON.stringify(cloudData.importedHashes));
-          }
-          if (cloudData.pdfsByDate) {
-            const normalizedCloud = normalizePdfMap(cloudData.pdfsByDate);
-            loadedPdfs = { ...loadedPdfs, ...normalizedCloud };
-            localStorage.setItem(STORAGE_PDF_MAP_PREFIX + uid, JSON.stringify(loadedPdfs));
-          }
-        } else {
-          await syncWorkspaceToCloud(uid, userObj, loadedTrades, loadedMkt, importedHashes, loadedPdfs, loadedSnapshots);
-        }
-      } catch (err) {
-        console.error('Firestore load error:', err);
+      if (uid.startsWith('demo-')) {
+        loadedTrades = JSON.parse(localStorage.getItem(STORAGE_TRADES_PREFIX + uid) || '[]');
+        loadedMkt = JSON.parse(localStorage.getItem(STORAGE_MKT_PREFIX + uid) || '{}');
+        loadedPdfs = normalizePdfMap(JSON.parse(localStorage.getItem(STORAGE_PDF_MAP_PREFIX + uid) || '{}'));
+        loadedSnapshots = JSON.parse(localStorage.getItem(STORAGE_STMT_PREFIX + uid) || '{}');
+        setImportedHashes(JSON.parse(localStorage.getItem(STORAGE_HASH_PREFIX + uid) || '[]'));
+      } else {
+        const data = await loadWorkspace(uid);
+        loadedTrades = data.trades || [];
+        loadedMkt = data.marketPrices || {};
+        loadedPdfs = normalizePdfMap(data.pdfsByDate || {});
+        loadedSnapshots = data.statementSnapshots || {};
+        setImportedHashes(Array.isArray(data.importedHashes) ? data.importedHashes : []);
       }
+      workspaceReadyRef.current = true;
+    } catch (err) {
+      console.error('Storage load error:', err);
+      if (err.code === 'AUTH') {
+        localStorage.removeItem(STORAGE_SESSION_KEY);
+        setCurrentUser(null);
+        setAuthError('Your session has expired. Please sign in again.');
+        return;
+      }
+      setLoadError('Could not load your data from the server. Changes will not be saved until the connection is restored — reload the page to retry.');
     }
 
     setTrades(loadedTrades);
@@ -350,9 +332,15 @@ export default function App() {
     }
     localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(users));
 
-    const tanvirTradesKey = STORAGE_TRADES_PREFIX + DEMO_ACCOUNT.uid;
-    if (!localStorage.getItem(tanvirTradesKey)) {
-      localStorage.setItem(tanvirTradesKey, JSON.stringify(INITIAL_DEMO_TRADES));
+    // Demo data (trades + market prices + portfolio statement): replaced automatically when the demo version changes
+    if (localStorage.getItem(STORAGE_DEMO_VERSION_KEY) !== DEMO_DATA_VERSION) {
+      const du = DEMO_ACCOUNT.uid;
+      localStorage.setItem(STORAGE_TRADES_PREFIX + du, JSON.stringify(INITIAL_DEMO_TRADES));
+      localStorage.setItem(STORAGE_MKT_PREFIX + du, JSON.stringify(DEMO_MARKET_PRICES));
+      localStorage.setItem(STORAGE_STMT_PREFIX + du, JSON.stringify(DEMO_STATEMENT_SNAPSHOTS));
+      localStorage.setItem(STORAGE_PDF_MAP_PREFIX + du, JSON.stringify({}));
+      localStorage.setItem(STORAGE_HASH_PREFIX + du, JSON.stringify([]));
+      localStorage.setItem(STORAGE_DEMO_VERSION_KEY, DEMO_DATA_VERSION);
     }
 
     const savedSession = localStorage.getItem(STORAGE_SESSION_KEY);
@@ -364,30 +352,6 @@ export default function App() {
       } catch {
         localStorage.removeItem(STORAGE_SESSION_KEY);
       }
-    }
-
-    if (isFirebaseConfigured && auth) {
-      const unsub = onAuthStateChanged(auth, async (fbUser) => {
-        if (fbUser) {
-          const sessionRaw = localStorage.getItem(STORAGE_SESSION_KEY);
-          const existing = sessionRaw ? JSON.parse(sessionRaw) : null;
-          if (!existing || existing.uid !== fbUser.uid) {
-            const userObj = {
-              uid: fbUser.uid,
-              name: fbUser.displayName || fbUser.email.split('@')[0],
-              clientCode: 'BR8576',
-              boId: '1201820078119171',
-              brokerage: 'BRAC EPL Stock Brokerage Ltd.',
-              email: fbUser.email,
-              depositAmount: 0
-            };
-            localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(userObj));
-            setCurrentUser(userObj);
-            await loadWorkspaceData(userObj);
-          }
-        }
-      });
-      return () => unsub();
     }
   }, []);
 
@@ -416,40 +380,10 @@ export default function App() {
         return;
       }
 
-      if (isFirebaseConfigured && auth) {
-        const cred = await signInWithEmailAndPassword(auth, emailTrimmed, loginPassword);
-        const fbUser = cred.user;
-        const userObj = {
-          uid: fbUser.uid,
-          name: fbUser.displayName || emailTrimmed.split('@')[0],
-          clientCode: 'BR8576',
-          boId: '1201820078119171',
-          brokerage: 'BRAC EPL Stock Brokerage Ltd.',
-          email: fbUser.email,
-          depositAmount: 0
-        };
-        localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(userObj));
-        setCurrentUser(userObj);
-        await loadWorkspaceData(userObj);
-        setLoginEmail('');
-        setLoginPassword('');
-        setLoginTouched({});
-        return;
-      }
-
-      const users = JSON.parse(localStorage.getItem(STORAGE_USERS_KEY) || '[]');
-      const matchedUser = users.find(
-        (u) => u.email.toLowerCase() === emailTrimmed && u.password === loginPassword
-      );
-
-      if (!matchedUser) {
-        setAuthError('ইমেইল অথবা পাসওয়ার্ড সঠিক নয়।');
-        return;
-      }
-
-      localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(matchedUser));
-      setCurrentUser(matchedUser);
-      await loadWorkspaceData(matchedUser);
+      const userObj = await signIn(emailTrimmed, loginPassword);
+      localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(userObj));
+      setCurrentUser(userObj);
+      await loadWorkspaceData(userObj);
       setLoginEmail('');
       setLoginPassword('');
       setLoginTouched({});
@@ -487,38 +421,14 @@ export default function App() {
     setIsAuthLoading(true);
 
     try {
-      let newUser;
-
-      if (isFirebaseConfigured && auth) {
-        const cred = await createUserWithEmailAndPassword(auth, signupEmail.trim(), signupPassword);
-        newUser = {
-          uid: cred.user.uid,
-          name: signupName.trim(),
-          clientCode: signupClientCode.trim().toUpperCase(),
-          boId: signupBoId.trim(),
-          brokerage: signupBrokerage,
-          email: signupEmail.trim().toLowerCase(),
-          depositAmount: 0
-        };
-      } else {
-        const users = JSON.parse(localStorage.getItem(STORAGE_USERS_KEY) || '[]');
-        if (users.some((u) => u.email.toLowerCase() === signupEmail.trim().toLowerCase())) {
-          setAuthError('এই ইমেইল দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট খোলা আছে। অনুগ্রহ করে লগইন করুন।');
-          setIsAuthLoading(false);
-          return;
-        }
-        newUser = {
-          uid: 'user-' + Date.now(),
-          name: signupName.trim(),
-          clientCode: signupClientCode.trim().toUpperCase(),
-          boId: signupBoId.trim(),
-          brokerage: signupBrokerage,
-          email: signupEmail.trim().toLowerCase(),
-          password: signupPassword,
-          depositAmount: 0
-        };
-        localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify([...users, newUser]));
-      }
+      const newUser = await signUp({
+        name: signupName.trim(),
+        clientCode: signupClientCode.trim(),
+        boId: signupBoId.trim(),
+        brokerage: signupBrokerage,
+        email: signupEmail.trim(),
+        password: signupPassword,
+      });
 
       localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(newUser));
       setCurrentUser(newUser);
@@ -526,9 +436,11 @@ export default function App() {
       setMarketPrices({});
       setPdfsByDate({});
       setStatementSnapshots({});
+      setImportedHashes([]);
+      workspaceReadyRef.current = true;
       setSelectedDate(new Date().toISOString().split('T')[0]);
 
-      await syncWorkspaceToCloud(newUser.uid, newUser, [], {}, importedHashes, {}, {});
+      await syncWorkspaceToCloud(newUser.uid, newUser, [], {}, [], {}, {});
 
       setSignupName('');
       setSignupClientCode('');
@@ -544,11 +456,8 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    if (isFirebaseConfigured && auth) {
-      try {
-        await signOut(auth);
-      } catch { }
-    }
+    await signOut(); // invalidate the server session (token is read from the stored session)
+    workspaceReadyRef.current = false;
     localStorage.removeItem(STORAGE_SESSION_KEY);
     setCurrentUser(null);
     setTrades([]);
@@ -586,6 +495,7 @@ export default function App() {
     try {
       for (const file of files) {
         try {
+          const { parseAndValidateTradePdf } = await import('./pdfParser');
           const result = await parseAndValidateTradePdf(file);
 
           const isDuplicate =
@@ -605,6 +515,15 @@ export default function App() {
               holdings: result.holdings,
               totalDeposit: result.totalDeposit,
               ledgerBalance: result.ledgerBalance,
+              availableBalance: result.availableBalance,
+              purchasePower: result.purchasePower,
+              statementTotalCost: result.statementTotalCost,
+              statementTotalMarketValue: result.statementTotalMarketValue,
+              sectors: result.sectors || [],
+              cashDividends: result.cashDividends || [],
+              cashDividendTotal: result.cashDividendTotal || 0,
+              statementEquity: result.statementEquity,
+              netDepositWithdraw: result.netDepositWithdraw,
               statementRealized: result.statementRealized,
               statementUnrealized: result.statementUnrealized,
               statementNetGain: result.statementNetGain
@@ -618,14 +537,14 @@ export default function App() {
           }
 
           let pdfViewUrl = URL.createObjectURL(file);
-          if (isFirebaseConfigured && storage && currentUser?.uid && !currentUser.uid.startsWith('demo-')) {
+          let pdfStorageKey;
+          if (currentUser?.uid && !currentUser.uid.startsWith('demo-')) {
             try {
-              const uniqueKey = `${Date.now()}_${file.name}`;
-              const storageRef = ref(storage, `users/${currentUser.uid}/pdfs/${result.detectedDate}_${uniqueKey}`);
-              await uploadBytes(storageRef, file);
-              pdfViewUrl = await getDownloadURL(storageRef);
+              const saved = await savePdf(currentUser.uid, file);
+              pdfViewUrl = saved.url; // PC: link to the storage/pdfs folder | Mobile: served from IndexedDB
+              pdfStorageKey = saved.storageKey;
             } catch (storageErr) {
-              console.warn('Firebase Storage upload fallback to local blob:', storageErr);
+              console.warn('PDF save failed, using temporary blob:', storageErr);
             }
           }
 
@@ -633,6 +552,7 @@ export default function App() {
           const pdfRecord = {
             id: pdfId,
             url: pdfViewUrl,
+            ...(pdfStorageKey ? { storageKey: pdfStorageKey } : {}),
             name: file.name,
             date: result.detectedDate,
             docType: result.docType
@@ -775,12 +695,29 @@ export default function App() {
 
   const hasAnyUploadedPdf = allUploadedPdfs.length > 0;
 
-  // ALWAYS use the latest chronological Portfolio Statement snapshot so older PDFs never override latest KPIs
+  // The KPI cards and the Full Share table follow the selected date ("as-of" view).
+  // The snapshot in effect is the newest Portfolio Statement dated on or before the selected date.
+  const asOfDate = selectedDate || '9999-12-31';
+  const snapshotDates = useMemo(() => Object.keys(statementSnapshots).sort(), [statementSnapshots]);
   const latestStatementSnapshot = useMemo(() => {
-    const dates = Object.keys(statementSnapshots).sort();
-    if (dates.length === 0) return null;
-    return statementSnapshots[dates[dates.length - 1]];
-  }, [statementSnapshots]);
+    const eligible = snapshotDates.filter((d) => d <= asOfDate);
+    if (eligible.length === 0) return null;
+    return statementSnapshots[eligible[eligible.length - 1]];
+  }, [snapshotDates, statementSnapshots, asOfDate]);
+
+  const asOfTrades = useMemo(() => trades.filter((t) => t.date <= asOfDate), [trades, asOfDate]);
+
+  // Market prices: current prices for the latest date, otherwise the prices printed on that day's statement
+  const asOfPrices = useMemo(() => {
+    const newest = snapshotDates[snapshotDates.length - 1];
+    if (!latestStatementSnapshot || !newest || latestStatementSnapshot.date === newest) return marketPrices;
+    return Object.fromEntries(latestStatementSnapshot.holdings.map((h) => [h.instrument, h.marketPrice]));
+  }, [snapshotDates, latestStatementSnapshot, marketPrices]);
+
+  const latestDataDate = useMemo(() => {
+    const all = [...trades.map((t) => t.date), ...snapshotDates];
+    return all.length ? all.sort()[all.length - 1] : '';
+  }, [trades, snapshotDates]);
 
   const effectiveDepositAmount = useMemo(() => {
     if (latestStatementSnapshot && latestStatementSnapshot.totalDeposit > 0) {
@@ -792,7 +729,9 @@ export default function App() {
   // Exact per-share calculation including BOTH Buying Commission (0.40%) and Selling Commission (0.40%)
   const fullShareHoldings = useMemo(() => {
     const map = {};
-    const chronological = [...trades].sort((a, b) => a.date.localeCompare(b.date));
+    const chronological = [...asOfTrades].sort((a, b) => a.date.localeCompare(b.date));
+    // Trades dated after the statement are added on top of it, so new buys/sells are never lost
+    const snapDate = latestStatementSnapshot?.date || null;
 
     for (const tr of chronological) {
       const sym = tr.instrument.toUpperCase();
@@ -810,17 +749,21 @@ export default function App() {
           buyCommission: 0,
           sellCommission: 0,
           totalCommission: 0,
-          latestMarketPrice: marketPrices[sym] || tr.buyPrice || tr.sellPrice,
+          latestMarketPrice: asOfPrices[sym] || tr.buyPrice || tr.sellPrice,
           buyDates: [],
           sellDates: [],
           realizedProfit: 0,
-          historyPoints: []
+          historyPoints: [],
+          postBuyQty: 0,
+          postBuyCost: 0,
+          postSellQty: 0
         };
       }
 
       const item = map[sym];
       item.group = tr.group || item.group;
       const qty = Number(tr.qty);
+      const isPostSnapshot = Boolean(snapDate && tr.date > snapDate);
 
       if (tr.type === 'BUY') {
         const buyRate = Number(tr.buyPrice);
@@ -835,7 +778,11 @@ export default function App() {
         item.remainingQty += qty;
         item.totalBuyGross += gross;
         item.totalBuyCost += gross + comm;
-        item.latestMarketPrice = marketPrices[sym] || buyRate;
+        if (isPostSnapshot) {
+          item.postBuyQty += qty;
+          item.postBuyCost += gross + comm;
+        }
+        item.latestMarketPrice = asOfPrices[sym] || buyRate;
         if (!item.buyDates.includes(tr.date)) {
           item.buyDates.push(tr.date);
         }
@@ -857,13 +804,14 @@ export default function App() {
         const sellNetProceeds = gross - comm;
         const costOfSoldSharesWithComm = qty * avgBuyCostPerShareWithComm;
 
+        if (isPostSnapshot) item.postSellQty += qty;
         item.totalSoldQty += qty;
         item.remainingQty = Math.max(0, item.remainingQty - qty);
         item.totalSellGross += gross;
         item.totalSellNetProceeds += sellNetProceeds;
         item.realizedProfit += sellNetProceeds - costOfSoldSharesWithComm;
         item.latestMarketPrice =
-          item.remainingQty === 0 ? sellRate : marketPrices[sym] || sellRate;
+          item.remainingQty === 0 ? sellRate : asOfPrices[sym] || sellRate;
 
         if (!item.sellDates.includes(tr.date)) {
           item.sellDates.push(tr.date);
@@ -906,13 +854,26 @@ export default function App() {
             ]
           };
         } else {
-          map[sym].group = h.group || map[sym].group;
-          map[sym].remainingQty = h.qty;
-          map[sym].latestMarketPrice = h.marketPrice;
-          map[sym].statementAvgCost = h.avgCostWithComm;
-          map[sym].statementActiveCost = h.totalCostWithComm;
-          map[sym].statementMarketValue = h.marketValue;
-          map[sym].statementUnrealized = h.unrealizedGainLoss;
+          const it = map[sym];
+          it.group = h.group || it.group;
+          const remaining = Math.max(0, h.qty + it.postBuyQty - it.postSellQty);
+          it.remainingQty = remaining;
+          if (it.postBuyQty === 0 && it.postSellQty === 0) {
+            it.latestMarketPrice = h.marketPrice;
+            it.statementAvgCost = h.avgCostWithComm;
+            it.statementActiveCost = h.totalCostWithComm;
+            it.statementMarketValue = h.marketValue;
+            it.statementUnrealized = h.unrealizedGainLoss;
+          } else {
+            // The statement is older than some trades: combine the statement with the newer trades
+            const rawCost = h.totalCostWithComm + it.postBuyCost - it.postSellQty * h.avgCostWithComm;
+            const activeCost = remaining > 0 ? Math.max(0, rawCost) : 0;
+            it.latestMarketPrice = asOfPrices[sym] || h.marketPrice;
+            it.statementAvgCost = remaining > 0 ? activeCost / remaining : h.avgCostWithComm;
+            it.statementActiveCost = activeCost;
+            it.statementMarketValue = remaining * it.latestMarketPrice;
+            it.statementUnrealized = it.statementMarketValue - activeCost;
+          }
         }
       }
 
@@ -984,26 +945,55 @@ export default function App() {
       .filter((row) =>
         row.instrument.toLowerCase().includes(searchQuery.trim().toLowerCase())
       );
-  }, [trades, marketPrices, latestStatementSnapshot, searchQuery]);
+  }, [asOfTrades, asOfPrices, latestStatementSnapshot, searchQuery]);
 
-  // Top KPI cards strictly bound to the latest PDF statement & chronological trades
+  // Whether any trade exists after the statement date
+  const hasPostSnapshotTrades = useMemo(() => {
+    if (!latestStatementSnapshot) return false;
+    return asOfTrades.some((t) => t.date > latestStatementSnapshot.date);
+  }, [asOfTrades, latestStatementSnapshot]);
+
+  // Top KPI cards strictly bound to the latest PDF statement & chronological asOfTrades
   const portfolioSummary = useMemo(() => {
-    let totalActiveCost = 0;
-    let totalActiveMarketValue = 0;
+    let sumCost = 0;
+    let sumMarketValue = 0;
     let computedRealized = 0;
     let computedUnrealized = 0;
 
     for (const row of fullShareHoldings) {
-      totalActiveCost += row.activeCost;
-      totalActiveMarketValue += row.activeMarketValue;
+      sumCost += row.activeCost;
+      sumMarketValue += row.activeMarketValue;
       computedRealized += row.realizedProfit;
       computedUnrealized += row.unrealizedProfit;
+    }
+
+    // Each row is rounded individually, so the sum of rows can differ by 0.01.
+    // Prefer the statement's own total (or market value minus unrealized) so totals match the PDF exactly.
+    let totalActiveCost = sumCost;
+    let totalActiveMarketValue = sumMarketValue;
+    const snap = latestStatementSnapshot;
+    if (snap && !searchQuery.trim() && !hasPostSnapshotTrades) {
+      let refCost = null;
+      let refMv = null;
+      if (snap.statementTotalCost > 0) {
+        refCost = snap.statementTotalCost;
+        refMv = snap.statementTotalMarketValue ?? sumMarketValue;
+      } else if (snap.statementUnrealized !== null && snap.statementUnrealized !== undefined) {
+        refMv = sumMarketValue;
+        refCost = sumMarketValue - snap.statementUnrealized;
+      }
+      if (refCost !== null && Math.abs(refCost - sumCost) < 0.15 && Math.abs(refMv - sumMarketValue) < 0.15) {
+        totalActiveCost = refCost;
+        totalActiveMarketValue = refMv;
+      }
     }
 
     const totalNetProfit =
       latestStatementSnapshot &&
         latestStatementSnapshot.statementNetGain !== null &&
-        !searchQuery.trim()
+        latestStatementSnapshot.statementNetGain !== undefined &&
+        !searchQuery.trim() &&
+        !hasPostSnapshotTrades
         ? latestStatementSnapshot.statementNetGain
         : Number((computedRealized + computedUnrealized).toFixed(2));
 
@@ -1012,9 +1002,118 @@ export default function App() {
       totalActiveCost: Number(totalActiveCost.toFixed(2)),
       totalActiveMarketValue: Number(totalActiveMarketValue.toFixed(2)),
       totalNetProfit,
-      netPct
+      netPct,
+      reconciled: totalActiveCost !== sumCost || totalActiveMarketValue !== sumMarketValue
     };
-  }, [fullShareHoldings, latestStatementSnapshot, searchQuery]);
+  }, [fullShareHoldings, latestStatementSnapshot, searchQuery, hasPostSnapshotTrades]);
+
+  // Account Balance (Cash): statement ledger balance + cash effect of trades after the statement
+  const cashBalanceInfo = useMemo(() => {
+    if (!latestStatementSnapshot || typeof latestStatementSnapshot.ledgerBalance !== 'number') return null;
+    let amount = latestStatementSnapshot.ledgerBalance;
+    let adjusted = false;
+    for (const t of asOfTrades) {
+      if (t.date > latestStatementSnapshot.date) {
+        const gross = Number(t.qty) * Number(t.type === 'BUY' ? t.buyPrice : t.sellPrice);
+        const comm = Number(t.commission) > 0 ? Number(t.commission) : gross * COMM_RATE;
+        amount += t.type === 'BUY' ? -(gross + comm) : gross - comm;
+        adjusted = true;
+      }
+    }
+    return {
+      amount: Number(amount.toFixed(2)),
+      asOf: latestStatementSnapshot.date,
+      adjusted,
+      purchasePower:
+        typeof latestStatementSnapshot.purchasePower === 'number' && !adjusted
+          ? latestStatementSnapshot.purchasePower
+          : null
+    };
+  }, [latestStatementSnapshot, asOfTrades]);
+
+  // Current (holding) vs Sold-out shares
+  const shareStatusGroups = useMemo(() => {
+    const active = fullShareHoldings.filter((r) => r.remainingQty > 0);
+    const soldOut = fullShareHoldings.filter((r) => r.remainingQty === 0);
+    return { active, soldOut };
+  }, [fullShareHoldings]);
+
+  // Sector: built-in dictionary plus matching against the statement's sector table
+  const sectorMap = useMemo(
+    () => buildSectorMap(latestStatementSnapshot?.holdings || [], latestStatementSnapshot?.sectors || []),
+    [latestStatementSnapshot]
+  );
+  const sectorOf = (sym) =>
+    sectorMap[sym] || buildSectorMap([{ instrument: sym, totalCostWithComm: 0 }], [])[sym] || OTHER_SECTOR;
+
+  const sectorStats = useMemo(() => {
+    const groups = {};
+    for (const r of fullShareHoldings) {
+      const sec = sectorOf(r.instrument);
+      const g = (groups[sec] ||= { name: sec, count: 0, activeCount: 0, invested: 0 });
+      g.count += 1;
+      if (r.remainingQty > 0) {
+        g.activeCount += 1;
+        g.invested += r.activeCost;
+      }
+    }
+    const totalInv = Object.values(groups).reduce((a, g) => a + g.invested, 0);
+    return Object.values(groups)
+      .map((g) => ({ ...g, pct: totalInv > 0 ? (g.invested / totalInv) * 100 : 0 }))
+      .sort((a, b) => b.invested - a.invested);
+  }, [fullShareHoldings, sectorMap]);
+
+  const visibleHoldings = useMemo(() => {
+    let rows = fullShareHoldings;
+    if (statusFilter === 'ACTIVE') rows = shareStatusGroups.active;
+    if (statusFilter === 'SOLD') rows = shareStatusGroups.soldOut;
+    if (sectorFilter !== 'ALL') rows = rows.filter((r) => sectorOf(r.instrument) === sectorFilter);
+    return rows;
+  }, [statusFilter, sectorFilter, shareStatusGroups, fullShareHoldings, sectorMap]);
+
+  const dividendInfo = useMemo(() => {
+    const items = latestStatementSnapshot?.cashDividends || [];
+    const total =
+      latestStatementSnapshot?.cashDividendTotal ?? items.reduce((a, d) => a + Number(d.amount || 0), 0);
+    return { items, total };
+  }, [latestStatementSnapshot]);
+
+  // Other charges deducted outside trade commission = (Net Deposit + Net Gain) - Equity
+  const otherFees = useMemo(() => {
+    const snap = latestStatementSnapshot;
+    if (!snap || snap.statementEquity == null || snap.netDepositWithdraw == null || snap.statementNetGain == null)
+      return 0;
+    const v = Number((snap.netDepositWithdraw + snap.statementNetGain - snap.statementEquity).toFixed(2));
+    return v > 0.5 ? v : 0;
+  }, [latestStatementSnapshot]);
+
+  const holdingsFooter = useMemo(() => {
+    const activeRows = visibleHoldings.filter((r) => r.remainingQty > 0);
+    const sumInvested = activeRows.reduce((a, r) => a + r.activeCost, 0);
+    const sumValue = activeRows.reduce((a, r) => a + r.activeMarketValue, 0);
+    const sumNet = visibleHoldings.reduce((a, r) => a + r.totalNetProfit, 0);
+    const commission = visibleHoldings.reduce((a, r) => a + r.totalCommission, 0);
+
+    // Use the statement's own totals whenever the visible rows are exactly the whole portfolio (or all current holdings)
+    if (sectorFilter === 'ALL' && statusFilter === 'ALL') {
+      return {
+        invested: portfolioSummary.totalActiveCost,
+        value: portfolioSummary.totalActiveMarketValue,
+        commission,
+        net: portfolioSummary.totalNetProfit
+      };
+    }
+    if (sectorFilter === 'ALL' && statusFilter === 'ACTIVE' && portfolioSummary.reconciled && latestStatementSnapshot) {
+      const realizedActive = activeRows.reduce((a, r) => a + r.realizedProfit, 0);
+      return {
+        invested: portfolioSummary.totalActiveCost,
+        value: portfolioSummary.totalActiveMarketValue,
+        commission,
+        net: Number(((latestStatementSnapshot.statementUnrealized ?? sumNet) + realizedActive).toFixed(2))
+      };
+    }
+    return { invested: sumInvested, value: sumValue, commission, net: sumNet };
+  }, [visibleHoldings, statusFilter, sectorFilter, portfolioSummary, latestStatementSnapshot]);
 
   const perDayTrades = useMemo(() => {
     return trades.filter((tr) => {
@@ -1635,7 +1734,7 @@ export default function App() {
             )}
 
             <p className="text-center text-xs text-slate-400 mt-6">
-              প্রতিটি ইউজারের ডাটা সম্পূর্ণ আলাদাভাবে সংরক্ষিত থাকে • Firebase Cloud Ready
+              প্রতিটি ইউজারের ডাটা সম্পূর্ণ আলাদাভাবে সংরক্ষিত থাকে • {APP_MODE === 'mobile' ? 'Mobile Offline Ready' : 'PostgreSQL Local PC Ready'}
             </p>
           </div>
         </div>
@@ -1690,7 +1789,7 @@ export default function App() {
 
             <div className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-xs font-medium">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>{isFirebaseConfigured ? 'Firebase Connected' : 'Local Cloud Mode'}</span>
+              <span>{APP_MODE === 'mobile' ? 'Mobile Offline Mode' : 'PostgreSQL Local PC Mode'}</span>
             </div>
 
             <button
@@ -1761,9 +1860,19 @@ export default function App() {
                   )}
                 </div>
 
+                {APP_MODE === 'mobile' && (
+                  <a
+                    href={safeUrl(activePdfToDisplay.url)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mx-3 mb-2 text-center text-xs font-bold text-emerald-700 border border-emerald-200 bg-emerald-50 rounded-lg py-2"
+                  >
+                    PDF আলাদা ট্যাবে খুলুন
+                  </a>
+                )}
                 <iframe
                   key={`${selectedDate}-${activePdfToDisplay.id}`}
-                  src={activePdfToDisplay.url}
+                  src={safeUrl(activePdfToDisplay.url)}
                   title={`Trade PDF - ${activePdfToDisplay.name}`}
                   className="w-full flex-1 border-0 min-h-0"
                 />
@@ -1790,9 +1899,17 @@ export default function App() {
           }
         >
           {/* Sticky Top Section on Desktop: KPI Cards + Date/Search/Upload Controls + Tabs */}
-          <div className="lg:sticky lg:top-[4.25rem] z-20 bg-slate-50/95 backdrop-blur-sm pb-2 space-y-3 sm:space-y-4">
-            {/* Top 4 KPI Cards — Always synced to the LATEST PDF date */}
-            <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+          <div className={`${pinTop ? 'lg:sticky lg:top-[4.25rem]' : ''} z-20 bg-slate-50/95 backdrop-blur-sm pb-2 space-y-3 sm:space-y-4`}>
+            {loadError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
+                {loadError}
+              </div>
+            )}
+
+            {/* Top 6 KPI Cards — follow the selected date */}
+            <section
+              className={`grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 ${showLeftPdf ? 'xl:grid-cols-3' : 'xl:grid-cols-3 2xl:grid-cols-6'}`}
+            >
               <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm min-w-0">
                 <p className="text-[11px] font-medium text-slate-500 mb-0.5">Active Investor Account</p>
                 <p className="text-base sm:text-lg font-bold text-slate-900 truncate">{currentUser.name}</p>
@@ -1806,7 +1923,7 @@ export default function App() {
                 <div className="flex items-center justify-between gap-1 mb-0.5">
                   <p className="text-[11px] font-medium text-slate-500">Total Deposit Amount</p>
                   <span className="px-2 py-0.5 rounded bg-emerald-50 text-[10px] font-semibold text-emerald-700 truncate">
-                    {latestStatementSnapshot ? `Latest: ${latestStatementSnapshot.date}` : 'PDF Verified'}
+                    {latestStatementSnapshot ? `As of: ${latestStatementSnapshot.date}` : 'PDF Verified'}
                   </span>
                 </div>
                 <p className="text-xl sm:text-2xl font-bold text-emerald-600">
@@ -1817,6 +1934,29 @@ export default function App() {
                   })}
                 </p>
                 <p className="text-[11px] text-slate-400 mt-0.5 truncate">Auto-synced from latest Portfolio PDF</p>
+              </div>
+
+              <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+                <div className="flex items-center justify-between gap-1 mb-0.5">
+                  <p className="text-[11px] font-medium text-slate-500">Account Balance (Cash)</p>
+                  {cashBalanceInfo && (
+                    <span className="px-2 py-0.5 rounded bg-sky-50 text-[10px] font-semibold text-sky-700 truncate">
+                      {cashBalanceInfo.adjusted ? 'Est. incl. new trades' : `As of: ${cashBalanceInfo.asOf}`}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xl sm:text-2xl font-bold text-sky-700">
+                  {cashBalanceInfo ? `৳${fmt(cashBalanceInfo.amount)}` : '—'}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                  {cashBalanceInfo
+                    ? cashBalanceInfo.purchasePower !== null
+                      ? `Purchase power: ৳${fmt(cashBalanceInfo.purchasePower)}`
+                      : cashBalanceInfo.adjusted
+                        ? 'Statement balance + trades after it'
+                        : 'Ledger balance from Portfolio PDF'
+                    : 'Portfolio Statement PDF আপলোড করলে দেখাবে'}
+                </p>
               </div>
 
               <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm min-w-0">
@@ -1874,8 +2014,34 @@ export default function App() {
                   </span>
                 </p>
                 <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                  Includes 0.40% Buy &amp; Sell commission • Click share for chart
+                  Cost incl. 0.40% buy commission • Realized after sell commission
                 </p>
+              </div>
+            
+              <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+                <div className="flex items-center justify-between gap-1 mb-0.5">
+                  <p className="text-[11px] font-medium text-slate-500">Cash Dividend Receivable</p>
+                  {dividendInfo.items.length > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-violet-50 text-[10px] font-semibold text-violet-700">
+                      {dividendInfo.items.length} share{dividendInfo.items.length > 1 ? 's' : ''}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xl sm:text-2xl font-bold text-violet-700">৳{fmt(dividendInfo.total)}</p>
+                <div className="mt-0.5 space-y-0.5">
+                  {dividendInfo.items.length === 0 ? (
+                    <p className="text-[11px] text-slate-400 truncate">কোনো ক্যাশ ডিভিডেন্ড পাওনা নেই</p>
+                  ) : (
+                    dividendInfo.items.slice(0, 2).map((d) => (
+                      <p key={d.symbol + d.paymentDate} className="text-[11px] text-slate-500 truncate">
+                        {d.symbol} ৳{fmt(d.amount)} • Pay: {d.paymentDate}
+                      </p>
+                    ))
+                  )}
+                  {dividendInfo.items.length > 2 && (
+                    <p className="text-[11px] text-slate-400">+{dividendInfo.items.length - 2} more</p>
+                  )}
+                </div>
               </div>
             </section>
 
@@ -2115,6 +2281,17 @@ export default function App() {
                 <Filter className="w-4 h-4 shrink-0" />
                 <span>Buying &amp; Selling Summary</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setPinTop((v) => !v)}
+                title="উপরের অংশ স্ক্রলের সময় আটকে রাখুন / ছেড়ে দিন"
+                className={`hidden lg:flex sm:ml-auto px-3.5 py-2.5 rounded-xl text-xs font-semibold items-center gap-2 border transition-all ${pinTop
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+              >
+                <span>{pinTop ? '📌 Top pinned' : '📍 Pin top'}</span>
+              </button>
             </div>
           </div>
 
@@ -2129,14 +2306,97 @@ export default function App() {
                   <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 text-xs font-semibold">
                     {fullShareHoldings.length} Companies
                   </span>
+                {selectedDate && latestDataDate && selectedDate < latestDataDate && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold">
+                    Historical view: as of {selectedDate}
+                  </span>
+                )}
                 </div>
                 <p className="text-xs text-slate-500">
                   Buy + Sell ০.৪০% কমিশন সমন্বয়কৃত লাভ-লস এবং Details Graph দেখতে শেয়ারে ক্লিক করুন
                 </p>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[780px]">
+              {/* Current vs Sold-out shares */}
+              <div className="px-4 sm:px-6 py-3 border-b border-slate-100 bg-slate-50/60 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { key: 'ALL', label: `All Shares (${fullShareHoldings.length})` },
+                    { key: 'ACTIVE', label: `Current Shares (${shareStatusGroups.active.length})` },
+                    { key: 'SOLD', label: `Sold Out (${shareStatusGroups.soldOut.length})` }
+                  ].map((chip) => (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      onClick={() => setStatusFilter(chip.key)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${statusFilter === chip.key
+                        ? 'bg-[#0B2B4C] text-white border-[#0B2B4C]'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  <span className="text-[11px] font-bold text-slate-600 shrink-0">Sector:</span>
+                  {[{ name: 'ALL', label: 'All Sectors' }, ...sectorStats.map((g) => ({
+                    name: g.name,
+                    label: `${g.name} (${g.count}) • ${g.pct.toFixed(1)}%`
+                  }))].map((chip) => (
+                    <button
+                      key={chip.name}
+                      type="button"
+                      onClick={() => setSectorFilter(chip.name)}
+                      className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${sectorFilter === chip.name
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-sky-700">Current:</span>
+                    {shareStatusGroups.active.length === 0 ? (
+                      <span className="text-slate-400">—</span>
+                    ) : (
+                      shareStatusGroups.active.map((r) => (
+                        <button
+                          key={r.instrument}
+                          type="button"
+                          onClick={() => setSelectedChartSymbol(r.instrument)}
+                          className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 font-semibold hover:bg-sky-200"
+                        >
+                          {r.instrument}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-purple-700">Sold Out:</span>
+                    {shareStatusGroups.soldOut.length === 0 ? (
+                      <span className="text-slate-400">—</span>
+                    ) : (
+                      shareStatusGroups.soldOut.map((r) => (
+                        <button
+                          key={r.instrument}
+                          type="button"
+                          onClick={() => setSelectedChartSymbol(r.instrument)}
+                          className="px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold hover:bg-purple-200"
+                        >
+                          {r.instrument}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="tbl-scroll">
+                <table className="w-full text-left border-collapse min-w-[1180px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
                       <th className="py-3.5 px-4">Company &amp; Status</th>
@@ -2146,6 +2406,9 @@ export default function App() {
                       <th className="py-3.5 px-3">Sell Date(s)</th>
                       <th className="py-3.5 px-3 text-right">Avg Buy (+0.4%)</th>
                       <th className="py-3.5 px-3 text-right">Sell / Mkt Price</th>
+                      <th className="py-3.5 px-3 text-right">Buy Cost<br /><span className="normal-case font-medium text-slate-400">(Qty × Avg Buy)</span></th>
+                      <th className="py-3.5 px-3 text-right">Market Value<br /><span className="normal-case font-medium text-slate-400">(Qty × Mkt Price)</span></th>
+                      <th className="py-3.5 px-3 text-right">Commission<br /><span className="normal-case font-medium text-slate-400">(Paid)</span></th>
                       <th className="py-3.5 px-3 text-right bg-emerald-50/60 text-emerald-800">
                         Profit / Gain (Green)
                       </th>
@@ -2156,15 +2419,18 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
-                    {fullShareHoldings.length === 0 ? (
+                    {visibleHoldings.length === 0 ? (
                       <tr>
-                        <td colSpan={10} className="py-12 text-center text-slate-400 text-sm">
+                        <td colSpan={13} className="py-12 text-center text-slate-400 text-sm">
                           কোনো শেয়ার রেকর্ড পাওয়া যায়নি। উপরে "Upload Trade PDF" বাটনে ক্লিক করে ট্রেডিং পিডিএফ আপলোড করুন।
                         </td>
                       </tr>
                     ) : (
-                      fullShareHoldings.map((row) => {
+                      visibleHoldings.map((row) => {
                         const isProfit = row.totalNetProfit >= 0;
+                        const isSoldOutRow = row.status === 'SOLD OUT';
+                        const investedAmt = isSoldOutRow ? row.totalBuyCost : row.activeCost;
+                        const valueAmt = isSoldOutRow ? row.totalSellNetProceeds : row.activeMarketValue;
                         const isSelected = selectedChartSymbol === row.instrument;
                         return (
                           <tr
@@ -2187,6 +2453,9 @@ export default function App() {
                               >
                                 {row.status}
                               </span>
+                              <div className="text-[10px] text-slate-400 mt-1 truncate max-w-[150px]">
+                                {sectorOf(row.instrument)}
+                              </div>
                             </td>
                             <td className="py-3.5 px-3 font-medium text-slate-600">{row.group}</td>
                             <td className="py-3.5 px-3 text-right font-mono text-xs">
@@ -2248,6 +2517,29 @@ export default function App() {
                             <td className="py-3.5 px-3 text-right font-semibold text-slate-800">
                               ৳{row.latestMarketPrice.toFixed(2)}
                             </td>
+                            <td className="py-3.5 px-3 text-right">
+                              <div className="font-semibold text-slate-800">৳{fmt(investedAmt)}</div>
+                              <div className="text-[10px] text-slate-400 font-mono">
+                                {isSoldOutRow
+                                  ? `${row.totalBoughtQty} sh. paid (incl. comm)`
+                                  : `${row.remainingQty} × ৳${(investedAmt / Math.max(1, row.remainingQty)).toFixed(4)}`}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-3 text-right">
+                              <div className="font-semibold text-slate-800">৳{fmt(valueAmt)}</div>
+                              <div className="text-[10px] text-slate-400 font-mono">
+                                {isSoldOutRow
+                                  ? `${row.totalSoldQty} sh. received (after comm)`
+                                  : `${row.remainingQty} × ৳${row.latestMarketPrice.toFixed(2)}`}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-3 text-right">
+                              <div className="font-semibold text-amber-700">৳{fmt(row.totalCommission)}</div>
+                              <div className="text-[10px] text-slate-400 font-mono">
+                                Buy ৳{fmt(row.buyCommission)}
+                                {row.sellCommission > 0 ? ` · Sell ৳${fmt(row.sellCommission)}` : ''}
+                              </div>
+                            </td>
                             <td className="py-3.5 px-3 text-right bg-emerald-50/30">
                               {isProfit ? (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
@@ -2287,13 +2579,34 @@ export default function App() {
                       })
                     )}
                   </tbody>
+                  {visibleHoldings.length > 0 && (
+                    <tfoot>
+                      <tr className="bg-slate-50 border-t-2 border-slate-200 text-sm font-bold text-slate-800">
+                        <td className="py-3.5 px-4" colSpan={7}>
+                          TOTAL <span className="text-[11px] font-medium text-slate-500">(Buy Cost &amp; Market Value = current holdings only)</span>
+                        </td>
+                        <td className="py-3.5 px-3 text-right">৳{fmt(holdingsFooter.invested)}</td>
+                        <td className="py-3.5 px-3 text-right">৳{fmt(holdingsFooter.value)}</td>
+                        <td className="py-3.5 px-3 text-right text-amber-700">৳{fmt(holdingsFooter.commission)}</td>
+                        <td className="py-3.5 px-3 text-right bg-emerald-50/40 text-emerald-700">
+                          {holdingsFooter.net >= 0 ? `+৳${fmt(holdingsFooter.net)}` : ''}
+                        </td>
+                        <td className="py-3.5 px-3 text-right bg-rose-50/40 text-rose-700">
+                          {holdingsFooter.net < 0 ? `-৳${fmt(Math.abs(holdingsFooter.net))}` : ''}
+                        </td>
+                        <td className="py-3.5 px-4" />
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </div>
 
-              <ShareDetailGraph
+              <Suspense fallback={null}>
+                <ShareDetailGraph
                 shareRow={activeShareForGraph}
                 onClose={() => setSelectedChartSymbol(null)}
               />
+              </Suspense>
             </section>
           )}
 
@@ -2314,7 +2627,7 @@ export default function App() {
                 </p>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="tbl-scroll">
                 <table className="w-full text-left border-collapse min-w-[720px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
@@ -2500,6 +2813,11 @@ export default function App() {
                   <p className="text-xs text-amber-800 mt-1">
                     {summaryTrades.length} Total Orders
                   </p>
+                  {otherFees > 0 && (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Statement-এ কমিশনের বাইরে অন্যান্য চার্জ: ৳{fmt(otherFees)} (account-wide)
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -2556,7 +2874,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
+                <div className="tbl-scroll">
                   <table className="w-full text-left border-collapse min-w-[820px]">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">

@@ -3,6 +3,7 @@ import {
   TrendingUp,
   LogOut,
   Upload,
+  Download,
   Search,
   Calendar,
   FileText,
@@ -33,7 +34,17 @@ import {
   DEMO_DATA_VERSION
 } from './demoData';
 import { buildSectorMap, OTHER_SECTOR } from './sectors.js';
-import { APP_MODE, signIn, signUp, signOut, loadWorkspace, saveWorkspace, savePdf } from './storage.js';
+import {
+  APP_MODE,
+  signIn,
+  signUp,
+  signOut,
+  loadWorkspace,
+  saveWorkspace,
+  savePdf,
+  exportBackup,
+  importBackup
+} from './storage.js';
 // Heavy modules are loaded on demand to keep the first page load fast
 const ShareDetailGraph = lazy(() => import('./ShareDetailGraph'));
 
@@ -452,6 +463,46 @@ export default function App() {
       setAuthError(err.message || 'অ্যাকাউন্ট তৈরি করতে সমস্যা হয়েছে।');
     } finally {
       setIsAuthLoading(false);
+    }
+  };
+
+  // Mobile backup: download everything as one JSON file
+  const handleBackupExport = async () => {
+    try {
+      const json = await exportBackup(currentUser.uid);
+      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `dse-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      setUploadStatus({ type: 'success', message: 'Backup downloaded. Keep the file somewhere safe (Drive, email, etc.).' });
+    } catch (err) {
+      setUploadStatus({ type: 'error', message: `Backup failed: ${err.message}` });
+    }
+  };
+
+  // Mobile restore: replaces the current data with the backup file contents
+  const handleBackupImport = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (file.size > 300 * 1024 * 1024) {
+      setUploadStatus({ type: 'error', message: 'This file is too large to be a valid backup.' });
+      return;
+    }
+    if (!window.confirm('Restore this backup? Your current data on this device will be REPLACED by the backup contents.')) return;
+    try {
+      const result = await importBackup(currentUser.uid, await file.text());
+      const updatedUser = { ...currentUser, depositAmount: result.depositAmount };
+      localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(updatedUser));
+      setCurrentUser(updatedUser);
+      await loadWorkspaceData(updatedUser);
+      setUploadStatus({ type: 'success', message: `Backup restored: ${result.trades} trades and ${result.pdfs} PDF file(s).` });
+    } catch (err) {
+      setUploadStatus({ type: 'error', message: `Restore failed: ${err.message}` });
     }
   };
 
@@ -1792,6 +1843,27 @@ export default function App() {
               <span>{APP_MODE === 'mobile' ? 'Mobile Offline Mode' : 'PostgreSQL Local PC Mode'}</span>
             </div>
 
+            {APP_MODE === 'mobile' && currentUser && !currentUser.uid.startsWith('demo-') && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleBackupExport}
+                  title="Download a backup file of all your data"
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold border border-white/10 transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  <span className="hidden sm:inline">Backup</span>
+                </button>
+                <label
+                  title="Restore your data from a backup file"
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold border border-white/10 transition-colors cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span className="hidden sm:inline">Restore</span>
+                  <input type="file" accept="application/json,.json" className="hidden" onChange={handleBackupImport} />
+                </label>
+              </>
+            )}
             <button
               type="button"
               onClick={handleLogout}

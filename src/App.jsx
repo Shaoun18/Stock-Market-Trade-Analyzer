@@ -34,6 +34,7 @@ import {
   DEMO_DATA_VERSION
 } from './demoData';
 import { buildSectorMap, OTHER_SECTOR } from './sectors.js';
+import { detectCommissionRate, formatRatePct } from './commission.js';
 import {
   APP_MODE,
   signIn,
@@ -63,7 +64,6 @@ const safeUrl = (u) => (typeof u === 'string' && /^(https?:|blob:)/i.test(u) ? u
 const fmt = (n) =>
   Number(n || 0).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const COMM_RATE = 0.004; // 40 paisa per 100 Tk (0.40%)
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function validateSignInFields(email, password) {
@@ -140,6 +140,10 @@ export default function App() {
   const [signupTouched, setSignupTouched] = useState({});
 
   const [trades, setTrades] = useState([]);
+
+  // Brokerage commission rate, detected automatically from the commissions printed on the user's trade PDFs
+  const commRate = useMemo(() => detectCommissionRate(trades), [trades]);
+  const commRateLabel = formatRatePct(commRate);
   const [marketPrices, setMarketPrices] = useState({});
   const [statementSnapshots, setStatementSnapshots] = useState({});
   const [importedHashes, setImportedHashes] = useState([]);
@@ -777,7 +781,7 @@ export default function App() {
     return Number(currentUser?.depositAmount || 0);
   }, [latestStatementSnapshot, currentUser]);
 
-  // Exact per-share calculation including BOTH Buying Commission (0.40%) and Selling Commission (0.40%)
+  // Exact per-share calculation including both the buying and the selling commission
   const fullShareHoldings = useMemo(() => {
     const map = {};
     const chronological = [...asOfTrades].sort((a, b) => a.date.localeCompare(b.date));
@@ -822,7 +826,7 @@ export default function App() {
         const comm =
           Number(tr.commission) > 0
             ? Number(tr.commission)
-            : Number((gross * COMM_RATE).toFixed(2));
+            : Number((gross * commRate).toFixed(2));
         item.buyCommission += comm;
         item.totalCommission += comm;
         item.totalBoughtQty += qty;
@@ -844,14 +848,14 @@ export default function App() {
         const comm =
           Number(tr.commission) > 0
             ? Number(tr.commission)
-            : Number((gross * COMM_RATE).toFixed(2));
+            : Number((gross * commRate).toFixed(2));
         item.sellCommission += comm;
         item.totalCommission += comm;
 
         const avgBuyCostPerShareWithComm =
           item.totalBoughtQty > 0
             ? item.totalBuyCost / item.totalBoughtQty
-            : Number(tr.buyPrice || sellRate) * (1 + COMM_RATE);
+            : Number(tr.buyPrice || sellRate) * (1 + commRate);
         const sellNetProceeds = gross - comm;
         const costOfSoldSharesWithComm = qty * avgBuyCostPerShareWithComm;
 
@@ -881,7 +885,7 @@ export default function App() {
         const sym = h.instrument.toUpperCase();
         if (!map[sym]) {
           const inferredBuyComm = Number(
-            ((h.totalCostWithComm / (1 + COMM_RATE)) * COMM_RATE).toFixed(2)
+            ((h.totalCostWithComm / (1 + commRate)) * commRate).toFixed(2)
           );
           map[sym] = {
             instrument: sym,
@@ -1066,7 +1070,7 @@ export default function App() {
     for (const t of asOfTrades) {
       if (t.date > latestStatementSnapshot.date) {
         const gross = Number(t.qty) * Number(t.type === 'BUY' ? t.buyPrice : t.sellPrice);
-        const comm = Number(t.commission) > 0 ? Number(t.commission) : gross * COMM_RATE;
+        const comm = Number(t.commission) > 0 ? Number(t.commission) : gross * commRate;
         amount += t.type === 'BUY' ? -(gross + comm) : gross - comm;
         adjusted = true;
       }
@@ -1241,7 +1245,7 @@ export default function App() {
       if (tr.type === 'BUY') {
         const rate = Number(tr.buyPrice);
         const gross = qty * rate;
-        const comm = Number(tr.commission) > 0 ? Number(tr.commission) : gross * COMM_RATE;
+        const comm = Number(tr.commission) > 0 ? Number(tr.commission) : gross * commRate;
         entry.boughtQty += qty;
         entry.boughtGross += gross;
         entry.buyComm += comm;
@@ -1249,7 +1253,7 @@ export default function App() {
       } else if (tr.type === 'SELL') {
         const rate = Number(tr.sellPrice);
         const gross = qty * rate;
-        const comm = Number(tr.commission) > 0 ? Number(tr.commission) : gross * COMM_RATE;
+        const comm = Number(tr.commission) > 0 ? Number(tr.commission) : gross * commRate;
         entry.soldQty += qty;
         entry.soldGross += gross;
         entry.sellComm += comm;
@@ -1267,7 +1271,7 @@ export default function App() {
         const avgSellPrice =
           item.soldQty > 0 ? item.soldGross / item.soldQty : 0;
 
-        // Exact realized profit on shares sold during this selected range (after both buy & sell 0.40% commissions)
+        // Exact realized profit on shares sold during this selected range (after both buy and sell commissions)
         const soldNetProceeds = item.soldGross - item.sellComm;
         const soldCostBasis = item.soldQty * rangeAvgBuyPrice;
         const realizedNetProfit =
@@ -1300,7 +1304,7 @@ export default function App() {
     const soldValue = sells.reduce((sum, t) => sum + Number(t.qty) * Number(t.sellPrice), 0);
     const totalComm = summaryTrades.reduce((sum, t) => {
       const gross = Number(t.qty) * Number(t.type === 'BUY' ? t.buyPrice : t.sellPrice);
-      const c = Number(t.commission) > 0 ? Number(t.commission) : gross * COMM_RATE;
+      const c = Number(t.commission) > 0 ? Number(t.commission) : gross * commRate;
       return sum + c;
     }, 0);
 
@@ -2086,7 +2090,7 @@ export default function App() {
                   </span>
                 </p>
                 <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                  Cost incl. 0.40% buy commission • Realized after sell commission
+                  Cost incl. {commRateLabel}% buy commission • Realized after sell commission
                 </p>
               </div>
             
@@ -2385,7 +2389,7 @@ export default function App() {
                 )}
                 </div>
                 <p className="text-xs text-slate-500">
-                  Buy + Sell ০.৪০% কমিশন সমন্বয়কৃত লাভ-লস এবং Details Graph দেখতে শেয়ারে ক্লিক করুন
+                  Buy + Sell {commRateLabel}% কমিশন সমন্বয়কৃত লাভ-লস এবং Details Graph দেখতে শেয়ারে ক্লিক করুন
                 </p>
               </div>
 
@@ -2476,16 +2480,16 @@ export default function App() {
                       <th className="py-3.5 px-3 text-right">Bought / Sold / Bal</th>
                       <th className="py-3.5 px-3">Buy Date(s)</th>
                       <th className="py-3.5 px-3">Sell Date(s)</th>
-                      <th className="py-3.5 px-3 text-right">Avg Buy (+0.4%)</th>
+                      <th className="py-3.5 px-3 text-right">Avg Buy (+{commRateLabel}%)</th>
                       <th className="py-3.5 px-3 text-right">Sell / Mkt Price</th>
                       <th className="py-3.5 px-3 text-right">Buy Cost<br /><span className="normal-case font-medium text-slate-400">(Qty × Avg Buy)</span></th>
                       <th className="py-3.5 px-3 text-right">Market Value<br /><span className="normal-case font-medium text-slate-400">(Qty × Mkt Price)</span></th>
                       <th className="py-3.5 px-3 text-right">Commission<br /><span className="normal-case font-medium text-slate-400">(Paid)</span></th>
                       <th className="py-3.5 px-3 text-right bg-emerald-50/60 text-emerald-800">
-                        Profit / Gain (Green)
+                        Profit / Gain
                       </th>
                       <th className="py-3.5 px-3 text-right bg-rose-50/60 text-rose-800">
-                        Loss (Red)
+                        Loss
                       </th>
                       <th className="py-3.5 px-4 text-center">Graph</th>
                     </tr>
@@ -2710,7 +2714,7 @@ export default function App() {
                       <th className="py-3.5 px-3 text-right">Qty</th>
                       <th className="py-3.5 px-3 text-right">Buying Price (Tk.)</th>
                       <th className="py-3.5 px-3 text-right">Selling Price (Tk.)</th>
-                      <th className="py-3.5 px-3 text-right">Comm (0.40%)</th>
+                      <th className="py-3.5 px-3 text-right">Comm ({commRateLabel}%)</th>
                       <th className="py-3.5 px-4 text-right">Net Impact</th>
                     </tr>
                   </thead>
@@ -2729,14 +2733,14 @@ export default function App() {
                         const comm =
                           Number(tr.commission) > 0
                             ? Number(tr.commission)
-                            : Number((gross * COMM_RATE).toFixed(2));
+                            : Number((gross * commRate).toFixed(2));
                         const matchedHolding = fullShareHoldings.find(
                           (h) => h.instrument === tr.instrument.toUpperCase()
                         );
                         const effectiveBuyPriceWithComm =
                           Number(tr.buyPrice) > 0
-                            ? Number(tr.buyPrice) * (1 + COMM_RATE)
-                            : matchedHolding?.avgBuyPrice || Number(tr.sellPrice) * (1 + COMM_RATE);
+                            ? Number(tr.buyPrice) * (1 + commRate)
+                            : matchedHolding?.avgBuyPrice || Number(tr.sellPrice) * (1 + commRate);
                         const pnl =
                           tr.type === 'SELL'
                             ? Number(
@@ -2877,7 +2881,7 @@ export default function App() {
 
                 <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-5">
                   <p className="text-xs font-semibold text-amber-800">
-                    Total Commission (0.40%)
+                    Total Commission ({commRateLabel}%)
                   </p>
                   <p className="text-2xl font-bold text-slate-900 mt-1">
                     ৳{summaryStats.totalComm.toFixed(2)}
@@ -2953,7 +2957,7 @@ export default function App() {
                         <th className="py-3.5 px-4">Share Name</th>
                         <th className="py-3.5 px-3">Gr</th>
                         <th className="py-3.5 px-3 text-right">Bought Qty</th>
-                        <th className="py-3.5 px-3 text-right">Avg Buy (+0.4%)</th>
+                        <th className="py-3.5 px-3 text-right">Avg Buy (+{commRateLabel}%)</th>
                         <th className="py-3.5 px-3">Buy Date(s)</th>
                         <th className="py-3.5 px-3 text-right">Sold Qty</th>
                         <th className="py-3.5 px-3 text-right">Sell Price</th>

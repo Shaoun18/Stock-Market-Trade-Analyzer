@@ -53,7 +53,8 @@ To try the mobile version on your PC: `npm run dev:mobile`.
 - Open the app online once; after that it works offline.
 
 ## Features
-- Upload Portfolio Statement and Trade Confirmation PDFs (parsed in the browser).
+- Upload Portfolio Statement and Trade Confirmation PDFs (parsed in the browser). Any company can be bought or sold: instruments are read dynamically from the PDFs, including names wrapped over two lines.
+- Brokerage commission is detected automatically from the commissions printed on your trade PDFs (0.25%, 0.30%, 0.40%, ...). Nothing is hard-coded per broker; 0.40% is only the fallback before any trade is uploaded.
 - Full share table: average buy, market price, buy cost, market value, commission, profit/loss, graph per share; sticky header and company column; sticky TOTAL row.
 - KPI cards: deposit, cash balance, buying cost, net gain/loss, cash dividend receivable. They follow the selected date (as-of view).
 - Current vs sold-out shares and sector filters.

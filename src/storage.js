@@ -47,6 +47,12 @@ const jsonPost = (body) => ({
 });
 
 const pcStorage = {
+  exportBackup: async () => {
+    throw new Error('Backup is available in the mobile version only.');
+  },
+  importBackup: async () => {
+    throw new Error('Restore is available in the mobile version only.');
+  },
   signIn: (email, password) => api('/auth/signin', jsonPost({ email, password })),
   signUp: (payload) => api('/auth/signup', jsonPost(payload)),
   async signOut() {
@@ -140,8 +146,138 @@ function publicUser(u) {
   };
 }
 
+// Reads a Blob as a base64 string (without the data-URL prefix)
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function base64ToBlob(b64, type) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
+const BACKUP_APP_ID = 'dse-tracker-backup';
+const BACKUP_SCHEMA = 1;
+
 const mobileStorage = {
   async signOut() {},
+
+  // Backup: everything for one user (trades, prices, statements, PDF files) as a single JSON string
+  async exportBackup(uid) {
+    const user = await idb('users', 'readonly', (s) => s.get(uid));
+    const ws = (await idb('workspaces', 'readonly', (s) => s.get(uid))) || {};
+    const allPdfs = await idb('pdfs', 'readonly', (s) => s.getAll());
+    const prefix = `${uid}/`;
+
+    const pdfs = [];
+    for (const rec of allPdfs.filter((r) => r.key.startsWith(prefix))) {
+      pdfs.push({ key: rec.key.slice(prefix.length), name: rec.name, data: await blobToBase64(rec.blob) });
+    }
+
+    // Store PDF keys without the user id so the backup can be restored into any account
+    const pdfsByDate = {};
+    for (const [dt, list] of Object.entries(ws.pdfsByDate || {})) {
+      pdfsByDate[dt] = (list || [])
+        .filter((e) => e?.storageKey)
+        .map((e) => ({ ...e, storageKey: e.storageKey.startsWith(prefix) ? e.storageKey.slice(prefix.length) : e.storageKey }));
+    }
+
+    return JSON.stringify({
+      app: BACKUP_APP_ID,
+      schema: BACKUP_SCHEMA,
+      exportedAt: new Date().toISOString(),
+      profile: { depositAmount: Number(user?.depositAmount || 0) },
+      workspace: {
+        trades: ws.trades || [],
+        marketPrices: ws.marketPrices || {},
+        statementSnapshots: ws.statementSnapshots || {},
+        importedHashes: ws.importedHashes || [],
+        pdfsByDate,
+      },
+      pdfs,
+    });
+  },
+
+  // Restore: validates the file, then REPLACES the current user's data with the backup contents
+  async importBackup(uid, text) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error('This file is not a valid backup (invalid JSON).');
+    }
+    const w = data?.workspace;
+    const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    if (
+      data?.app !== BACKUP_APP_ID ||
+      data?.schema !== BACKUP_SCHEMA ||
+      !isObj(w) ||
+      !Array.isArray(w.trades) ||
+      !isObj(w.marketPrices) ||
+      !isObj(w.statementSnapshots) ||
+      !Array.isArray(w.importedHashes) ||
+      !isObj(w.pdfsByDate) ||
+      !Array.isArray(data.pdfs)
+    ) {
+      throw new Error('This file is not a DSE Tracker backup.');
+    }
+
+    // Decode and validate every PDF before touching the existing data
+    const prefix = `${uid}/`;
+    const newPdfs = [];
+    for (const p of data.pdfs) {
+      if (typeof p?.key !== 'string' || typeof p?.data !== 'string') continue;
+      const blob = base64ToBlob(p.data, 'application/pdf');
+      const head = await blob.slice(0, 5).text();
+      if (head !== '%PDF-') continue; // skip anything that is not a real PDF
+      newPdfs.push({ key: prefix + p.key, name: String(p.name || 'document.pdf'), blob });
+    }
+    const validKeys = new Set(newPdfs.map((p) => p.key));
+
+    const pdfsByDate = {};
+    for (const [dt, list] of Object.entries(w.pdfsByDate)) {
+      const kept = (Array.isArray(list) ? list : [])
+        .filter((e) => typeof e?.storageKey === 'string' && validKeys.has(prefix + e.storageKey))
+        .map((e) => ({ ...e, storageKey: prefix + e.storageKey }));
+      if (kept.length > 0) pdfsByDate[dt] = kept;
+    }
+
+    // Remove the user's current PDFs, then write the restored data
+    const existing = await idb('pdfs', 'readonly', (s) => s.getAllKeys());
+    for (const key of existing.filter((k) => String(k).startsWith(prefix))) {
+      await idb('pdfs', 'readwrite', (s) => s.delete(key));
+    }
+    for (const rec of newPdfs) await idb('pdfs', 'readwrite', (s) => s.put(rec));
+
+    await idb('workspaces', 'readwrite', (s) =>
+      s.put({
+        uid,
+        trades: w.trades,
+        marketPrices: w.marketPrices,
+        statementSnapshots: w.statementSnapshots,
+        importedHashes: w.importedHashes,
+        pdfsByDate,
+        updatedAt: Date.now(),
+      })
+    );
+
+    const deposit = Number(data.profile?.depositAmount);
+    if (Number.isFinite(deposit)) {
+      const user = await idb('users', 'readonly', (s) => s.get(uid));
+      if (user) {
+        user.depositAmount = deposit;
+        await idb('users', 'readwrite', (s) => s.put(user));
+      }
+    }
+    return { depositAmount: Number.isFinite(deposit) ? deposit : 0, trades: w.trades.length, pdfs: newPdfs.length };
+  },
   async signUp({ name, clientCode, boId, brokerage, email, password }) {
     const emailLower = email.trim().toLowerCase();
     const existing = await idb('users', 'readonly', (s) => s.index('email').get(emailLower));
@@ -250,6 +386,8 @@ const impl = APP_MODE === 'mobile' ? mobileStorage : pcStorage;
 export const signIn = impl.signIn;
 export const signUp = impl.signUp;
 export const signOut = impl.signOut;
+export const exportBackup = impl.exportBackup;
+export const importBackup = impl.importBackup;
 export const loadWorkspace = impl.loadWorkspace;
 export const saveWorkspace = impl.saveWorkspace;
 export const savePdf = impl.savePdf;

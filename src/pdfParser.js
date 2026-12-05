@@ -250,35 +250,52 @@ export async function parseAndValidateTradePdf(file) {
   const openingBalance = openMatch ? parseNum(openMatch[1]) : null;
   const closingBalance = closeMatch ? parseNum(closeMatch[1]) : null;
 
-  const extractedTrades = [];
-  const tradeRowRegex = /\b(?:Public|Spot|Block)\s+(BUY|SELL)\s+(?:DSE|CSE)\s+([ABZNG])\s+([A-Z]{2,12})\s+(\d+(?:,\d+)?)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})/g;
+  // One flexible row pattern. It tolerates:
+  //  - any market / exchange / category columns (all optional),
+  //  - instrument names wrapped onto two lines (e.g. "JAMUNABAN K"), which are re-joined,
+  //  - symbols that contain digits, dots, dashes or ampersands.
+  const tradeRowRegex =
+    /\b(BUY|SELL)\s+(?:[A-Z]{3}\s+)?(?:([A-Z])\s+)?([A-Z][A-Z0-9&._-]*(?:\s[A-Z]{1,5})?)\s+(\d[\d,]*)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})/g;
 
+  const rawRows = [];
   let match;
   while ((match = tradeRowRegex.exec(cleanedText)) !== null) {
-    const type = match[1];
-    const group = match[2];
-    const symbol = match[3];
-    const qty = parseInt(match[4].replace(/,/g, ''), 10);
-    const avgRate = parseNum(match[5]);
-    const grossAmount = parseNum(match[6]);
-    // Standard 0.40% brokerage commission (40 paisa per 100 Tk) if PDF comm is missing
-    const parsedComm = parseNum(match[7]);
-    const commission = parsedComm > 0 ? parsedComm : Number((grossAmount * 0.004).toFixed(2));
-    const netTotal = parseNum(match[9]);
+    rawRows.push({
+      type: match[1],
+      group: match[2] || 'A',
+      symbol: match[3].replace(/\s+/g, ''),
+      qty: parseInt(match[4].replace(/,/g, ''), 10),
+      avgRate: parseNum(match[5]),
+      grossAmount: parseNum(match[6]),
+      parsedComm: parseNum(match[7]),
+      netTotal: parseNum(match[9])
+    });
+  }
 
-    if (qty > 0 && avgRate > 0) {
+  // Commission rate used by this brokerage on this note = printed commission / amount.
+  // It is only used to fill in a row whose commission column is missing or zero.
+  const priced = rawRows.filter((r) => r.parsedComm > 0 && r.grossAmount > 0);
+  const docRate =
+    priced.length > 0
+      ? priced.reduce((a, r) => a + r.parsedComm, 0) / priced.reduce((a, r) => a + r.grossAmount, 0)
+      : 0.004;
+
+  const extractedTrades = [];
+  for (const r of rawRows) {
+    const commission = r.parsedComm > 0 ? r.parsedComm : Number((r.grossAmount * docRate).toFixed(2));
+    if (r.qty > 0 && r.avgRate > 0) {
       extractedTrades.push({
-        id: `tr-${tradeDate}-${symbol}-${type}-${qty}-${avgRate}`,
+        id: `tr-${tradeDate}-${r.symbol}-${r.type}-${r.qty}-${r.avgRate}`,
         date: tradeDate,
-        type,
-        instrument: symbol,
-        group,
-        qty,
-        buyPrice: type === 'BUY' ? avgRate : 0,
-        sellPrice: type === 'SELL' ? avgRate : 0,
-        grossAmount,
+        type: r.type,
+        instrument: r.symbol,
+        group: r.group,
+        qty: r.qty,
+        buyPrice: r.type === 'BUY' ? r.avgRate : 0,
+        sellPrice: r.type === 'SELL' ? r.avgRate : 0,
+        grossAmount: r.grossAmount,
         commission,
-        netTotal,
+        netTotal: r.netTotal,
         sourcePdf: file.name
       });
     }

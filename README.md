@@ -124,3 +124,8 @@ To try the mobile version on your PC, run `npm run dev:mobile`.
 ### Limits to know about
 - The PC server uses plain HTTP because it is meant for localhost. If you expose it on the internet, put it behind HTTPS and use a stronger session store.
 - Mobile data is only as safe as the phone and the browser. Keep backup files private.
+## Changelog
+
+### 1.0.1
+- Fixed: the Custom Date calendar popover could be partly hidden behind the sticky table header. It now always appears on top and scrolls if needed.
+- Improved: PDF record IDs are generated with `crypto.randomUUID()` instead of `Math.random()`.

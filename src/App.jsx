@@ -2122,7 +2122,7 @@ export default function App() {
             </section>
 
             {/* Controls: Marked Calendar Picker + Search + Multi-PDF Upload (own stacking layer so the calendar popover stays on top) */}
-            <section className="relative z-30 bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2.5 sm:space-y-3">
+            <section className="relative z-40 bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2.5 sm:space-y-3">
               <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5 sm:gap-3">
                 <div className="relative w-full lg:w-auto" ref={calendarPopoverRef}>
                   <button

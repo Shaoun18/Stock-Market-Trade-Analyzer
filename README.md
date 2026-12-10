@@ -124,8 +124,18 @@ To try the mobile version on your PC, run `npm run dev:mobile`.
 ### Limits to know about
 - The PC server uses plain HTTP because it is meant for localhost. If you expose it on the internet, put it behind HTTPS and use a stronger session store.
 - Mobile data is only as safe as the phone and the browser. Keep backup files private.
+## Troubleshooting (PC version)
+
+- **"Cannot reach the local server" / `NetworkError when attempting to fetch resource`** on the login page: the API server is not reachable.
+  1. Start it with `npm run server` and keep that terminal open. You should see `Local PostgreSQL & PDF Storage Server running`.
+  2. Make sure PostgreSQL is running and the `dse_tracker` database exists (see setup above).
+  3. If the server prints a PostgreSQL error, fix the password in `server/index.js` (or set `PGPASSWORD`).
+  4. The PC build only works together with a local server. A public deployment (for example on Vercel) cannot reach a server on your PC, so host the **mobile build** there instead (`npm run build:mobile`, output folder `dist-mobile`).
+
 ## Changelog
 
 ### 1.0.1
-- Fixed: the Custom Date calendar popover could be partly hidden behind the sticky table header. It now always appears on top and scrolls if needed.
+- Fixed: the calendar is no longer covered by the table header (the table now has its own stacking layer).
+- Fixed: PC login could fail with a network error when the browser resolved `localhost` to IPv6 or Vite ran on a port other than 5173. The server now listens on IPv4 and IPv6 loopback and accepts any local port.
+- Improved: a clear message is shown when the local server cannot be reached.
 - Improved: PDF record IDs are generated with `crypto.randomUUID()` instead of `Math.random()`.

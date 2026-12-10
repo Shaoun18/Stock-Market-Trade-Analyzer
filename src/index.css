@@ -9,7 +9,8 @@
 }
 
 /* Sticky table header + sticky first column inside a scroll box */
-.tbl-scroll { overflow: auto; max-height: 70vh; position: relative; }
+/* isolation: the table's internal z-indexes must never compete with popovers (e.g. the calendar) outside it */
+.tbl-scroll { overflow: auto; max-height: 70vh; position: relative; isolation: isolate; }
 @media (min-width: 1024px) {
   .tbl-scroll { max-height: calc(100vh - 9rem); }
   body.pin-on .tbl-scroll { max-height: max(20rem, calc(100vh - 31rem)); }

@@ -148,6 +148,9 @@ const safeUidDir = (uid) => String(uid).replace(/[^a-zA-Z0-9_-]/g, '_');
 const app = express();
 app.disable('x-powered-by');
 
+// Any local origin (any port) is allowed, so Vite can use 5173, 5174, ... without breaking login
+const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+
 const allowedOrigins = new Set(
   [
     'http://localhost:5173',
@@ -160,7 +163,7 @@ const allowedOrigins = new Set(
 
 app.use(
   cors({
-    origin: (origin, cb) => cb(null, !origin || allowedOrigins.has(origin)),
+    origin: (origin, cb) => cb(null, !origin || LOCAL_ORIGIN.test(origin) || allowedOrigins.has(origin)),
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
 );
@@ -367,13 +370,25 @@ app.post('/api/workspace/:uid', requireAuth, async (req, res) => {
   }
 });
 
-initDb()
-  .then(() => {
-    // Listen on the loopback interface only: other devices on your network cannot reach this server
-    app.listen(PORT, '127.0.0.1', () => {
-      console.log(`✅ Local PostgreSQL & PDF Storage Server running at http://localhost:${PORT}`);
-      console.log('📁 PDFs will be saved in:', PDF_STORAGE_DIR);
+// Listen on the loopback interfaces only (IPv4 and, when available, IPv6), so "localhost" works on every system
+function listenOn(host, optional) {
+  return new Promise((resolve) => {
+    const server = app.listen(PORT, host);
+    server.once('listening', () => resolve(true));
+    server.once('error', (err) => {
+      if (optional) return resolve(false);
+      console.error(`Cannot listen on ${host}:${PORT} - ${err.message}`);
+      process.exit(1);
     });
+  });
+}
+
+initDb()
+  .then(async () => {
+    await listenOn('127.0.0.1', false);
+    await listenOn('::1', true);
+    console.log(`✅ Local PostgreSQL & PDF Storage Server running at http://localhost:${PORT}`);
+    console.log('📁 PDFs will be saved in:', PDF_STORAGE_DIR);
   })
   .catch((err) => {
     console.error('❌ PostgreSQL connection failed. Check that the "dse_tracker" database exists and the password is correct.');

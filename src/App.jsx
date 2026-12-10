@@ -603,7 +603,7 @@ export default function App() {
             }
           }
 
-          const pdfId = `${result.detectedDate}-${result.docType}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const pdfId = `${result.detectedDate}-${result.docType}-${crypto.randomUUID()}`;
           const pdfRecord = {
             id: pdfId,
             url: pdfViewUrl,
@@ -2121,8 +2121,8 @@ export default function App() {
               </div>
             </section>
 
-            {/* Controls: Marked Calendar Picker + Search + Multi-PDF Upload */}
-            <section className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2.5 sm:space-y-3">
+            {/* Controls: Marked Calendar Picker + Search + Multi-PDF Upload (own stacking layer so the calendar popover stays on top) */}
+            <section className="relative z-40 bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2.5 sm:space-y-3">
               <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5 sm:gap-3">
                 <div className="relative w-full lg:w-auto" ref={calendarPopoverRef}>
                   <button
@@ -2142,7 +2142,7 @@ export default function App() {
                   </button>
 
                   {isCalendarOpen && (
-                    <div className="absolute left-0 mt-2 w-72 sm:w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-4 z-40">
+                    <div className="absolute left-0 top-full mt-2 w-72 sm:w-80 max-h-[80vh] overflow-y-auto bg-white rounded-2xl border border-slate-200 shadow-2xl p-4 z-50">
                       <div className="flex items-center justify-between mb-3">
                         <button
                           type="button"

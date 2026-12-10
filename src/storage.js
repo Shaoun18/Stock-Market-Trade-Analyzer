@@ -25,7 +25,15 @@ async function api(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  } catch {
+    // fetch() only throws when no HTTP response arrived at all (server stopped, wrong port, blocked by CORS)
+    const err = new Error('সার্ভারের সাথে সংযোগ করা যাচ্ছে না। টার্মিনালে `npm run server` চালু আছে কিনা এবং PostgreSQL চালু আছে কিনা দেখুন। (Cannot reach the local server at http://localhost:5000)');
+    err.code = 'NETWORK';
+    throw err;
+  }
   let data = {};
   try {
     data = await res.json();

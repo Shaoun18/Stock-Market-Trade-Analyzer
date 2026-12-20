@@ -66,9 +66,26 @@ async function computeBufferHash(arrayBuffer) {
   return `len-${arrayBuffer.byteLength}`;
 }
 
+/**
+ * Validation error with a machine-readable code, so callers can decide what to do:
+ *  - NOT_PDF / NOT_BROKERAGE: reject (not a PDF, or no brokerage context at all)
+ *  - NOT_RECOGNIZED / NO_TRADES: the file is a PDF with some brokerage context, but the parser
+ *    could not read it. The app keeps the original file for review instead of losing it.
+ */
+export class PdfValidationError extends Error {
+  constructor(message, { code, fileHash = '', detectedDate = '', reason = '' } = {}) {
+    super(message);
+    this.name = 'PdfValidationError';
+    this.code = code;
+    this.fileHash = fileHash;
+    this.detectedDate = detectedDate;
+    this.reason = reason;
+  }
+}
+
 export async function parseAndValidateTradePdf(file) {
   if (!file || file.type !== 'application/pdf') {
-    throw new Error('শুধুমাত্র PDF ফাইল আপলোড করা যাবে।');
+    throw new PdfValidationError('শুধুমাত্র PDF ফাইল আপলোড করা যাবে।', { code: 'NOT_PDF' });
   }
 
   const arrayBuffer = await file.arrayBuffer();
@@ -99,9 +116,22 @@ export async function parseAndValidateTradePdf(file) {
     matchedKeywords.includes('portfolio statement') ||
     matchedKeywords.includes('brokerage');
 
+  if (matchedKeywords.length === 0) {
+    throw new PdfValidationError(
+      `Invalid PDF Rejected (${file.name})! এটি কোনো শেয়ার ট্রেডিং PDF নয়।`,
+      { code: 'NOT_BROKERAGE', fileHash }
+    );
+  }
   if (matchedKeywords.length < 3 || !hasMarketContext) {
-    throw new Error(
-      `Invalid PDF Rejected (${file.name})! এটি কোনো শেয়ার ট্রেডিং PDF নয়।`
+    // Some brokerage terms were found but not enough to be sure: keep the file for manual review
+    throw new PdfValidationError(
+      `PDF (${file.name}) চেনা যায়নি — মূল ফাইলটি রিভিউয়ের জন্য সংরক্ষণ করা হয়েছে।`,
+      {
+        code: 'NOT_RECOGNIZED',
+        fileHash,
+        detectedDate: parseBrokerDate(fullText),
+        reason: `Only ${matchedKeywords.length} brokerage keyword(s) found (${matchedKeywords.join(', ')}); a market context (DSE/CSE/BO ID) is missing.`
+      }
     );
   }
 
@@ -147,11 +177,11 @@ export async function parseAndValidateTradePdf(file) {
     const statementNetGain = netGainMatch ? parseNum(netGainMatch[1]) : null;
 
     const holdings = [];
-    const portfolioRowRegex = /\b([A-Z]{2,12})\*?\s+([ABZNG])\s+(\d+)\s+(\d+)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+(\(?[\d,]+\.\d{2}\)?)/g;
+    const portfolioRowRegex = /\b([A-Z0-9][A-Z0-9&._-]{1,15})\*?\s+([ABZNGSQ])\s+(\d+)\s+(\d+)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+(\(?[\d,]+\.\d{2}\)?)/g;
     let m;
     while ((m = portfolioRowRegex.exec(cleanedText)) !== null) {
       const symbol = m[1];
-      if (['TOTAL', 'PAGE', 'RATIO', 'VALUE'].includes(symbol)) continue;
+      if (['TOTAL', 'PAGE', 'RATIO', 'VALUE'].includes(symbol) || !/[A-Z]/.test(symbol)) continue;
       holdings.push({
         instrument: symbol,
         group: m[2],
@@ -165,21 +195,20 @@ export async function parseAndValidateTradePdf(file) {
       });
     }
 
-    // Use the statement's own "Total:" row (cost, market value, unrealized) as the authoritative totals to avoid paisa rounding mismatches
+    // Official statement totals are the source of truth. The printed "Total:" row is accepted only when it is
+    // internally consistent (market value - cost = unrealized), so it does not depend on how many rows were parsed.
     const sumCost = holdings.reduce((a, h) => a + h.totalCostWithComm, 0);
     const sumMv = holdings.reduce((a, h) => a + h.marketValue, 0);
-    let statementTotalCost = null;
-    let statementTotalMarketValue = null;
-    const totalRowRegex = /Total\s*:?\s*([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+(\(?[\d,]+\.\d{2}\)?)/gi;
-    let tm;
-    while ((tm = totalRowRegex.exec(cleanedText)) !== null) {
-      const c = parseNum(tm[1]);
-      const mv = parseNum(tm[2]);
-      if (holdings.length > 0 && Math.abs(c - sumCost) < 1 && Math.abs(mv - sumMv) < 1) {
-        statementTotalCost = c;
-        statementTotalMarketValue = mv;
-      }
-    }
+    const { statementTotalCost, statementTotalMarketValue } = extractOfficialTotals(cleanedText, statementUnrealized);
+    // Consistency report: how well do the parsed rows add up to the official totals?
+    const parseCheck = {
+      rowsRead: holdings.length,
+      rowsCostSum: Number(sumCost.toFixed(2)),
+      rowsMarketValueSum: Number(sumMv.toFixed(2)),
+      rowsMatchTotals:
+        statementTotalCost === null ||
+        (Math.abs(sumCost - statementTotalCost) < 0.5 && Math.abs(sumMv - statementTotalMarketValue) < 0.5)
+    };
 
     // Sector Wise Investment table
     const sectors = [];
@@ -220,6 +249,7 @@ export async function parseAndValidateTradePdf(file) {
       docType: 'PORTFOLIO_STATEMENT',
       docFingerprint,
       fileHash,
+      contentHash: fileHash,
       fileName: file.name,
       detectedDate: statementDate,
       clientCode,
@@ -229,6 +259,7 @@ export async function parseAndValidateTradePdf(file) {
       purchasePower,
       statementTotalCost,
       statementTotalMarketValue,
+      parseCheck,
       sectors,
       cashDividends,
       cashDividendTotal,
@@ -250,10 +281,43 @@ export async function parseAndValidateTradePdf(file) {
   const openingBalance = openMatch ? parseNum(openMatch[1]) : null;
   const closingBalance = closeMatch ? parseNum(closeMatch[1]) : null;
 
-  // One flexible row pattern. It tolerates:
-  //  - any market / exchange / category columns (all optional),
-  //  - instrument names wrapped onto two lines (e.g. "JAMUNABAN K"), which are re-joined,
-  //  - symbols that contain digits, dots, dashes or ampersands.
+  const extractedTrades = extractTradeRows(cleanedText, { date: tradeDate, sourcePdf: file.name });
+
+  if (extractedTrades.length === 0) {
+    throw new PdfValidationError(
+      `PDF (${file.name}) থেকে কোনো BUY/SELL ট্রেড সারি পড়া যায়নি — মূল ফাইলটি রিভিউয়ের জন্য সংরক্ষণ করা হয়েছে।`,
+      {
+        code: 'NO_TRADES',
+        fileHash,
+        detectedDate: tradeDate,
+        reason: 'The document looks like a brokerage statement, but no BUY/SELL row matched the supported row layout.'
+      }
+    );
+  }
+
+  const tradeSig = extractedTrades.map((t) => `${t.instrument}:${t.type}:${t.qty}@${t.buyPrice || t.sellPrice}`).join(',');
+  const docFingerprint = `${fileHash}|TRADE|${clientCode}|${tradeDate}|${tradeSig}`;
+
+  return {
+    docType: 'TRADE_CONFIRMATION',
+    docFingerprint,
+    fileHash,
+    contentHash: fileHash,
+    fileName: file.name,
+    detectedDate: tradeDate,
+    clientCode,
+    openingBalance,
+    closingBalance,
+    trades: extractedTrades
+  };
+}
+
+/**
+ * Reads BUY/SELL rows from the text of a Trade Confirmation. Pure function (no PDF library), so it can be unit tested.
+ * It tolerates optional market/exchange/category columns, instrument names wrapped onto two lines
+ * (for example "JAMUNABAN K"), and symbols that contain digits, dots, dashes or ampersands.
+ */
+export function extractTradeRows(cleanedText, { date, sourcePdf }) {
   const tradeRowRegex =
     /\b(BUY|SELL)\s+(?:[A-Z]{3}\s+)?(?:([A-Z])\s+)?([A-Z][A-Z0-9&._-]*(?:\s[A-Z]{1,5})?)\s+(\d[\d,]*)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})/g;
 
@@ -280,13 +344,13 @@ export async function parseAndValidateTradePdf(file) {
       ? priced.reduce((a, r) => a + r.parsedComm, 0) / priced.reduce((a, r) => a + r.grossAmount, 0)
       : 0.004;
 
-  const extractedTrades = [];
+  const trades = [];
   for (const r of rawRows) {
     const commission = r.parsedComm > 0 ? r.parsedComm : Number((r.grossAmount * docRate).toFixed(2));
     if (r.qty > 0 && r.avgRate > 0) {
-      extractedTrades.push({
-        id: `tr-${tradeDate}-${r.symbol}-${r.type}-${r.qty}-${r.avgRate}`,
-        date: tradeDate,
+      trades.push({
+        id: `tr-${date}-${r.symbol}-${r.type}-${r.qty}-${r.avgRate}`,
+        date,
         type: r.type,
         instrument: r.symbol,
         group: r.group,
@@ -296,29 +360,36 @@ export async function parseAndValidateTradePdf(file) {
         grossAmount: r.grossAmount,
         commission,
         netTotal: r.netTotal,
-        sourcePdf: file.name
+        sourcePdf
       });
     }
   }
+  return trades;
+}
 
-  if (extractedTrades.length === 0) {
-    throw new Error(
-      `PDF (${file.name}) থেকে কোনো বৈধ BUY/SELL ট্রেড সারি পাওয়া যায়নি।`
-    );
+/**
+ * Official statement totals. The printed "Total:" row is accepted only when it is internally consistent
+ * (market value - cost = unrealized). "Market value of Securities" is the fallback.
+ */
+export function extractOfficialTotals(cleanedText, statementUnrealized) {
+  let statementTotalCost = null;
+  let statementTotalMarketValue = null;
+  const totalRowRegex = /Total\s*:?\s*([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+(\(?-?[\d,]+\.\d{2}\)?)/gi;
+  let tm;
+  while ((tm = totalRowRegex.exec(cleanedText)) !== null) {
+    const c = parseNum(tm[1]);
+    const mv = parseNum(tm[2]);
+    const unreal = parseNum(tm[3]);
+    if (Math.abs(mv - c - unreal) <= 0.05) {
+      statementTotalCost = c;
+      statementTotalMarketValue = mv;
+    }
   }
-
-  const tradeSig = extractedTrades.map((t) => `${t.instrument}:${t.type}:${t.qty}@${t.buyPrice || t.sellPrice}`).join(',');
-  const docFingerprint = `${fileHash}|TRADE|${clientCode}|${tradeDate}|${tradeSig}`;
-
-  return {
-    docType: 'TRADE_CONFIRMATION',
-    docFingerprint,
-    fileHash,
-    fileName: file.name,
-    detectedDate: tradeDate,
-    clientCode,
-    openingBalance,
-    closingBalance,
-    trades: extractedTrades
-  };
+  const mvSecMatch = cleanedText.match(/Market value of Securities\s*:\s*([\d,]+\.\d{2})/i);
+  const marketValueOfSecurities = mvSecMatch ? parseNum(mvSecMatch[1]) : null;
+  if (statementTotalCost === null && marketValueOfSecurities !== null && statementUnrealized !== null && statementUnrealized !== undefined) {
+    statementTotalCost = Number((marketValueOfSecurities - statementUnrealized).toFixed(2));
+    statementTotalMarketValue = marketValueOfSecurities;
+  }
+  return { statementTotalCost, statementTotalMarketValue, marketValueOfSecurities };
 }

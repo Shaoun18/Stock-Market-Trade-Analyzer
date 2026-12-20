@@ -1,7 +1,7 @@
 {
   "name": "dse-multi-brokerage-tracker",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "dev:mobile": "vite --mode mobile",
     "build:mobile": "vite build --mode mobile --outDir dist-mobile",
-    "preview:mobile": "vite preview --outDir dist-mobile"
+    "preview:mobile": "vite preview --outDir dist-mobile",
+    "test": "vitest run"
   },
   "dependencies": {
     "cors": "^2.8.5",
@@ -29,6 +30,7 @@
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.15",
-    "vite": "^5.4.11"
+    "vite": "^5.4.11",
+    "vitest": "^2.1.9"
   }
 }

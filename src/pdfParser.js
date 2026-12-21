@@ -274,14 +274,20 @@ export async function parseAndValidateTradePdf(file) {
   }
 
   const tradingDateMatch = cleanedText.match(/Trading Date\s*:\s*([A-Za-z]{3}\s+\d{1,2},\s*\d{4}|\d{4}-\d{2}-\d{2})/i);
-  const tradeDate = tradingDateMatch ? parseBrokerDate(tradingDateMatch[1]) : parseBrokerDate(cleanedText);
+  // Newer notes print a range: "Trading Date : From: 06-Dec-2026 To: 06-Dec-2026"
+  const tradingRangeMatch = cleanedText.match(/Trading Date\s*:\s*From\s*:?\s*(\d{1,2}-[A-Za-z]{3}-\d{4})/i);
+  const tradeDate = tradingDateMatch
+    ? parseBrokerDate(tradingDateMatch[1])
+    : tradingRangeMatch
+      ? parseBrokerDate(tradingRangeMatch[1])
+      : parseBrokerDate(cleanedText);
 
   const openMatch = cleanedText.match(/Opening Balance\(Tk\.\)\s*:\s*([\d,]+\.\d{2})/i);
   const closeMatch = cleanedText.match(/Closing Balance\(Tk\.\)\s*:\s*([\d,]+\.\d{2})/i);
   const openingBalance = openMatch ? parseNum(openMatch[1]) : null;
   const closingBalance = closeMatch ? parseNum(closeMatch[1]) : null;
 
-  const extractedTrades = extractTradeRows(cleanedText, { date: tradeDate, sourcePdf: file.name });
+  const extractedTrades = extractTradeRows(cleanedText, { date: tradeDate, sourcePdf: file.name, openingBalance, closingBalance });
 
   if (extractedTrades.length === 0) {
     throw new PdfValidationError(
@@ -314,12 +320,12 @@ export async function parseAndValidateTradePdf(file) {
 
 /**
  * Reads BUY/SELL rows from the text of a Trade Confirmation. Pure function (no PDF library), so it can be unit tested.
- * It tolerates optional market/exchange/category columns, instrument names wrapped onto two lines
+ * It tolerates optional market/exchange/category columns, an optional "Accrued Interest" column, instrument names wrapped onto two lines
  * (for example "JAMUNABAN K"), and symbols that contain digits, dots, dashes or ampersands.
  */
-export function extractTradeRows(cleanedText, { date, sourcePdf }) {
+export function extractTradeRows(cleanedText, { date, sourcePdf, openingBalance = null, closingBalance = null }) {
   const tradeRowRegex =
-    /\b(BUY|SELL)\s+(?:[A-Z]{3}\s+)?(?:([A-Z])\s+)?([A-Z][A-Z0-9&._-]*(?:\s[A-Z]{1,5})?)\s+(\d[\d,]*)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})/g;
+    /\b(BUY|SELL)\s+(?:[A-Z]{3}\s+)?(?:([A-Z])\s+)?([A-Z][A-Z0-9&._-]*(?:\s[A-Z]{1,5})?)\s+(\d[\d,]*)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})(?:\s+([\d,]+\.\d{2}))?\s+([\d,]+\.\d{2})/g;
 
   const rawRows = [];
   let match;
@@ -360,7 +366,11 @@ export function extractTradeRows(cleanedText, { date, sourcePdf }) {
         grossAmount: r.grossAmount,
         commission,
         netTotal: r.netTotal,
-        sourcePdf
+        sourcePdf,
+        // Balances printed on the note; used to tell whether a same-day statement already includes this trade
+        ...(openingBalance !== null && closingBalance !== null
+          ? { noteOpeningBalance: openingBalance, noteClosingBalance: closingBalance }
+          : {})
       });
     }
   }

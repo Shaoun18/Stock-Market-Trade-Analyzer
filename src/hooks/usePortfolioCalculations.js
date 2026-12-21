@@ -1,3 +1,4 @@
+import { isAfterSnapshot } from '../utils/snapshotRules.js';
 import { useMemo } from 'react';
 import { buildSectorMap, OTHER_SECTOR } from '../sectors.js';
 import { computeFullShareHoldings, computePortfolioSummary, computeHoldingsFooter } from '../utils/portfolioCalc.js';
@@ -11,7 +12,7 @@ export function usePortfolioCalculations(ctx) {
   // Whether any trade exists after the statement date
   const hasPostSnapshotTrades = useMemo(() => {
       if (!latestStatementSnapshot) return false;
-      return asOfTrades.some((t) => t.date > latestStatementSnapshot.date);
+      return asOfTrades.some((t) => isAfterSnapshot(t, latestStatementSnapshot));
     }, [asOfTrades, latestStatementSnapshot]);
 
   // Top KPI cards strictly bound to the latest PDF statement & chronological asOfTrades
@@ -23,7 +24,7 @@ export function usePortfolioCalculations(ctx) {
       let amount = latestStatementSnapshot.ledgerBalance;
       let adjusted = false;
       for (const t of asOfTrades) {
-        if (t.date > latestStatementSnapshot.date) {
+        if (isAfterSnapshot(t, latestStatementSnapshot)) {
           const gross = Number(t.qty) * Number(t.type === 'BUY' ? t.buyPrice : t.sellPrice);
           const comm = Number(t.commission) > 0 ? Number(t.commission) : gross * commRate;
           amount += t.type === 'BUY' ? -(gross + comm) : gross - comm;

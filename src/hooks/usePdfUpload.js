@@ -112,8 +112,16 @@ export function usePdfUpload(ctx) {
               ? workingPdfMap[result.detectedDate]
               : [];
             // A re-issued PDF for the same date and type keeps the older record; only the version number grows
-            pdfRecord.version = existingList.filter((e) => e.docType === result.docType).length + 1;
-            workingPdfMap[result.detectedDate] = [...existingList, pdfRecord];
+            // A file that was kept for review earlier and now parses correctly replaces its "Needs review" entry
+            for (const dt of Object.keys(workingPdfMap)) {
+              workingPdfMap[dt] = (Array.isArray(workingPdfMap[dt]) ? workingPdfMap[dt] : []).filter(
+                (e) => !(e?.status === 'NEEDS_REVIEW' && e.contentHash === contentHash)
+              );
+              if (workingPdfMap[dt].length === 0) delete workingPdfMap[dt];
+            }
+            const currentList = Array.isArray(workingPdfMap[result.detectedDate]) ? workingPdfMap[result.detectedDate] : [];
+            pdfRecord.version = currentList.filter((e) => e.docType === result.docType).length + 1;
+            workingPdfMap[result.detectedDate] = [...currentList, pdfRecord];
           } catch (fileErr) {
             const preservable =
               fileErr?.name === 'PdfValidationError' && ['NOT_RECOGNIZED', 'NO_TRADES'].includes(fileErr.code);

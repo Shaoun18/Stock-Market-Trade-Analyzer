@@ -6,7 +6,7 @@ Date of test run: December 2026. Environment: headless Chromium driven by Playwr
 
 | Area | Result |
 |---|---|
-| Unit and regression tests (`npm test`) | 36 passed, 0 failed |
+| Unit and regression tests (`npm test`) | 47 passed, 0 failed |
 | App split (`App.jsx` into modules) | 12 of 12 screens identical to the pre-split build (DOM snapshot comparison) |
 | PC flow end to end (sign-up, 3 uploads, log out and in, PDFs served) | passed |
 | Mobile flow (IndexedDB, backup and restore) | passed (backup and restore were tested in v1.0.0) |
@@ -39,6 +39,11 @@ Date of test run: December 2026. Environment: headless Chromium driven by Playwr
 | 7 | Portfolio rows with digits or dashes in the share name were skipped | letters-only pattern | broader symbol pattern |
 | 8 | Demo trades on Fridays and Saturdays | demo data ignored the trading week | demo dates moved to Sunday to Thursday |
 | 9 | A generator slip while splitting the file (the `X` icon import went missing) | found by the DOM comparison before release | fixed, comparison re-run |
+| 10 | With "Pin top" off, the Per-Day Trading section covered the calendar | the top block lost its stacking layer when it was not sticky | the block is always positioned with its own layer; verified with Pin top on and off (0 of 81 test points covered) |
+| 11 | The 06-Dec-2026 BRAC EPL trade note was not read and went to "Needs review" | the row pattern required an "Accrued Interest" column, and the trading date was printed as a From/To range | optional accrued column, From/To date; the real file now gives BXPHARMA buy 3 @ 142.60 and ASIAPACINS sell 10 @ 48.10 |
+| 12 | A share known only from the statement, then sold, showed its sale profit as a loss (-3.84 instead of +38.32) | with no recorded buy, the cost was guessed from the sell price | the statement's own cost (average-cost pool) is used |
+| 13 | Cash did not match the note's closing balance on the statement date | the statement's date was assumed to include that day's trades | decided by the printed balances (ledger = opening balance means "before"); cash 441.13 as printed |
+| 14 | A file kept for review stayed as "Needs review" after it became readable | no replacement rule | re-uploading replaces the old entry |
 
 ## 4. Performance measurements (headless Chromium, one machine)
 
@@ -73,7 +78,11 @@ The phone layout was reviewed visually. The calendar footer text wraps correctly
 - `commission.test.js`: automatic rate detection for several broker rates.
 - `sectors.test.js`: sector dictionary and inference from statement amounts.
 
-These tests were written for the fixed behaviour. They were not executed against the old code.
+These tests were written for the fixed behaviour. They were not executed against the old code (bug 12 was seen in the browser before the fix: -3.84).
+
+Additional files: `snapshotRules.test.js` (same-day rule) and `realizedProfit.test.js` (statement-held shares sold later).
+
+Known small difference: the Per-Day tab shows the sale result of that note as +38.28 (it rounds the statement's average cost to 44.08), the share table shows +38.32 (exact statement cost). The difference is 4 paisa.
 
 ## 7. Still to test
 

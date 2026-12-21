@@ -142,7 +142,14 @@ export default function FullShareTab({ ctx }) {
                         visibleHoldings.map((row) => {
                           const isProfit = row.totalNetProfit >= 0;
                           const isSoldOutRow = row.status === 'SOLD OUT';
-                          const investedAmt = isSoldOutRow ? row.totalBuyCost : row.activeCost;
+                          // A share bought before the first trade note (known only from a statement) has no recorded buy cost:
+                          // derive its cost basis from what was received and the realized result
+                          const costFromStatement = isSoldOutRow && !(row.totalBuyCost > 0);
+                          const investedAmt = isSoldOutRow
+                            ? costFromStatement
+                              ? Math.max(0, row.totalSellNetProceeds - row.realizedProfit)
+                              : row.totalBuyCost
+                            : row.activeCost;
                           const valueAmt = isSoldOutRow ? row.totalSellNetProceeds : row.activeMarketValue;
                           const isSelected = selectedChartSymbol === row.instrument;
                           return (
@@ -234,7 +241,9 @@ export default function FullShareTab({ ctx }) {
                                 <div className="font-semibold text-slate-800">৳{fmt(investedAmt)}</div>
                                 <div className="text-[10px] text-slate-400 font-mono">
                                   {isSoldOutRow
-                                    ? `${row.totalBoughtQty} sh. paid (incl. comm)`
+                                    ? costFromStatement
+                                    ? `${row.totalSoldQty} sh. cost basis (from statement)`
+                                    : `${row.totalBoughtQty} sh. paid (incl. comm)`
                                     : `${row.remainingQty} × ৳${(investedAmt / Math.max(1, row.remainingQty)).toFixed(4)}`}
                                 </div>
                               </td>

@@ -45,3 +45,29 @@ describe('official statement totals', () => {
     expect(extractOfficialTotals(text, -214.59).statementTotalMarketValue).toBe(11154);
   });
 });
+
+describe('trade note without an "Accrued Interest" column (06-Dec-2026 layout)', () => {
+  const text =
+    'Trading Date : From: 06-Dec-2026 To: 06-Dec-2026 With reference to your order no ... ' +
+    'Market Transaction Type Exchange Category Instrument Name Total Qty. Avg. Rate(Tk.) Amount(Tk.) Comm(Tk.) Balance(Tk.) ' +
+    'Public BUY DSE A BXPHARMA 3 142.60 427.80 1.71 429.51 Total Buy(TK.) : 427.80 Add Comm(TK.) : 1.71 Receivable From Client(TK.) : 429.51 ' +
+    'Market Transaction Type Exchange Category Instrument Name Total Qty. Avg. Rate(Tk.) Amount(Tk.) Comm(Tk.) Balance(Tk.) ' +
+    'Public SELL DSE A ASIAPACINS 10 48.10 481.00 1.92 479.08 Total Sale(Tk.) : 481.00 Sale Comm(Tk.) : 1.92 Payable to Client(Tk.) : 479.08 ' +
+    'Opening Balance(Tk.) : 391.56 Closing Balance(Tk.) : 441.13';
+  const rows = extractTradeRows(text, { ...opts, date: '2026-12-06', openingBalance: 391.56, closingBalance: 441.13 });
+
+  it('reads both the buy and the sell row (regression: the note was not read at all)', () => {
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ type: 'BUY', instrument: 'BXPHARMA', qty: 3, buyPrice: 142.6, grossAmount: 427.8, commission: 1.71, netTotal: 429.51 });
+    expect(rows[1]).toMatchObject({ type: 'SELL', instrument: 'ASIAPACINS', qty: 10, sellPrice: 48.1, grossAmount: 481, commission: 1.92, netTotal: 479.08 });
+  });
+
+  it('keeps the balances printed on the note for the same-day statement rule', () => {
+    expect(rows[0]).toMatchObject({ noteOpeningBalance: 391.56, noteClosingBalance: 441.13 });
+  });
+
+  it('still reads the older layout that has the accrued-interest column', () => {
+    const old = 'Public BUY DSE A JAMUNABAN K 5 26.40 132.00 0.53 0.00 132.53';
+    expect(extractTradeRows(old, opts)[0]).toMatchObject({ instrument: 'JAMUNABANK', commission: 0.53, netTotal: 132.53 });
+  });
+});

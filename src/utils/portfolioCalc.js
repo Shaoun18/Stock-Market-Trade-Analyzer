@@ -1,3 +1,4 @@
+import { isAfterSnapshot } from './snapshotRules.js';
 // Pure portfolio calculation functions (no React state): easy to unit test
 
 export function computeFullShareHoldings({ asOfPrices, asOfTrades, commRate, latestStatementSnapshot, searchQuery }) {
@@ -5,6 +6,9 @@ export function computeFullShareHoldings({ asOfPrices, asOfTrades, commRate, lat
     const chronological = [...asOfTrades].sort((a, b) => a.date.localeCompare(b.date));
     // Trades dated after the statement are added on top of it, so new buys/sells are never lost
     const snapDate = latestStatementSnapshot?.date || null;
+    // Cost basis of shares that were bought before the first trade note (known only from the statement)
+    const statementHolding = {};
+    for (const h of latestStatementSnapshot?.holdings || []) statementHolding[h.instrument.toUpperCase()] = h;
 
     for (const tr of chronological) {
       const sym = tr.instrument.toUpperCase();
@@ -36,7 +40,7 @@ export function computeFullShareHoldings({ asOfPrices, asOfTrades, commRate, lat
       const item = map[sym];
       item.group = tr.group || item.group;
       const qty = Number(tr.qty);
-      const isPostSnapshot = Boolean(snapDate && tr.date > snapDate);
+      const isPostSnapshot = Boolean(snapDate && isAfterSnapshot(tr, latestStatementSnapshot));
 
       if (tr.type === 'BUY') {
         const buyRate = Number(tr.buyPrice);
@@ -54,6 +58,14 @@ export function computeFullShareHoldings({ asOfPrices, asOfTrades, commRate, lat
         if (isPostSnapshot) {
           item.postBuyQty += qty;
           item.postBuyCost += gross + comm;
+          // Average-cost pool that starts from the statement's holding and follows the later trades
+          if (!item.costPool && statementHolding[sym]) {
+            item.costPool = { qty: statementHolding[sym].qty, cost: statementHolding[sym].totalCostWithComm };
+          }
+          if (item.costPool) {
+            item.costPool.qty += qty;
+            item.costPool.cost += gross + comm;
+          }
         }
         item.latestMarketPrice = asOfPrices[sym] || buyRate;
         if (!item.buyDates.includes(tr.date)) {
@@ -70,12 +82,26 @@ export function computeFullShareHoldings({ asOfPrices, asOfTrades, commRate, lat
         item.sellCommission += comm;
         item.totalCommission += comm;
 
-        const avgBuyCostPerShareWithComm =
-          item.totalBoughtQty > 0
-            ? item.totalBuyCost / item.totalBoughtQty
-            : Number(tr.buyPrice || sellRate) * (1 + commRate);
+        if (isPostSnapshot && !item.costPool && statementHolding[sym]) {
+          item.costPool = { qty: statementHolding[sym].qty, cost: statementHolding[sym].totalCostWithComm };
+        }
+        let avgBuyCostPerShareWithComm;
+        if (isPostSnapshot && item.costPool && item.costPool.qty > 0) {
+          // Shares held at the statement date: the statement's own cost (blended with later buys)
+          avgBuyCostPerShareWithComm = item.costPool.cost / item.costPool.qty;
+        } else if (item.totalBoughtQty > 0) {
+          avgBuyCostPerShareWithComm = item.totalBuyCost / item.totalBoughtQty;
+        } else if (statementHolding[sym]) {
+          avgBuyCostPerShareWithComm = statementHolding[sym].avgCostWithComm;
+        } else {
+          avgBuyCostPerShareWithComm = Number(tr.buyPrice || sellRate) * (1 + commRate);
+        }
         const sellNetProceeds = gross - comm;
         const costOfSoldSharesWithComm = qty * avgBuyCostPerShareWithComm;
+        if (isPostSnapshot && item.costPool) {
+          item.costPool.qty -= qty;
+          item.costPool.cost -= costOfSoldSharesWithComm;
+        }
 
         if (isPostSnapshot) item.postSellQty += qty;
         item.totalSoldQty += qty;

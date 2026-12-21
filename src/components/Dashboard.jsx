@@ -28,7 +28,7 @@ export default function Dashboard({ ctx }) {
             }
           >
             {/* Sticky Top Section on Desktop: KPI Cards + Date/Search/Upload Controls + Tabs */}
-            <div className={`${pinTop ? 'lg:sticky lg:top-[4.25rem]' : ''} z-20 bg-slate-50/95 backdrop-blur-sm pb-2 space-y-3 sm:space-y-4`}>
+            <div className={`${pinTop ? 'lg:sticky lg:top-[4.25rem]' : ''} relative z-20 bg-slate-50/95 backdrop-blur-sm pb-2 space-y-3 sm:space-y-4`}>
               {loadError && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
                   {loadError}

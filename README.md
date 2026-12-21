@@ -164,6 +164,11 @@ See `docs/TEST_REPORT.md` for what was tested and what is still untested.
 - **Code:** `App.jsx` is split into hooks, components and pure utility modules (screens verified identical before and after the split). Added unit and regression tests.
 - **Docs:** `docs/SYSTEM_DESIGN.md`, `docs/TEST_REPORT.md`, `docs/CLOUD_ARCHITECTURE_v1.1.0.md`.
 - **Demo data:** all demo trades fall on Sunday to Thursday.
+- **Calendar with "Pin top" off:** the calendar is no longer covered by the Per-Day Trading section.
+- **New trade note layout:** the BRAC EPL note without an "Accrued Interest" column and with `Trading Date : From: 06-Dec-2026 To: ...` is now read (buy and sell rows, date, balances).
+- **Same-day statements:** a trade on the statement's own date is treated as "after the statement" only when the printed balances prove it (statement ledger = note opening balance). Cash and holdings then follow the note (for example closing balance 441.13).
+- **Realized profit:** a share bought before the first trade note and sold later now uses the statement's cost, not the sell price (this used to show a sale profit as a loss).
+- **Needs review:** uploading a file again after it can be read replaces its "Needs review" entry.
 
 ### 1.0.1
 - Fixed: the calendar is no longer covered by the table header (the table now has its own stacking layer).

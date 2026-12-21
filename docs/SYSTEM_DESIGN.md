@@ -82,6 +82,13 @@ Workspace JSON:
 
 Because the random `id` is not referenced by any user, trade, or snapshot, issuing a new random id never disconnects existing records. Older records receive a `docId` (defaulting to their existing `id`) when the workspace is loaded; nothing is deleted or renamed, so no migration script is needed. A re-issued statement for the same date adds a new entry with a higher `version`; the earlier entry stays in the list.
 
+## 4a. Calculation rules worth knowing
+
+- **Statement in effect:** for a selected date, the newest Portfolio Statement dated on or before it. Official totals (cost, market value, net gain, ledger) are shown as printed.
+- **Trade after the statement:** a later date always counts. On the statement's own date a trade counts as "after" only when the printed balances prove it: the statement ledger equals the trade note's opening balance (`src/utils/snapshotRules.js`).
+- **Cost of a sale:** average cost. For a share held at the statement date the pool starts from the statement's holding (cost and quantity) and follows later buys and sells; otherwise it uses the recorded buys.
+- **Commission:** the printed commission of each trade; the rate is detected from those figures (`src/commission.js`) and only used when a figure is missing.
+
 ## 5. Caching: what exists, where, and how it is invalidated
 
 | Cache | Scope | Invalidation | Stale-data protection |

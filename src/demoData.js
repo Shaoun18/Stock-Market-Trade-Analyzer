@@ -1,13 +1,13 @@
 import { SECTOR_MAP } from './sectors';
 
 // ---------------------------------------------------------------
-// Demo account: every number below is computed programmatically from the trade list,
+// Demo account (all trade dates fall on Sunday-Thursday, like the real DSE/CSE trading week): every number below is computed programmatically from the trade list,
 // so Holdings, Market Value, Profit/Loss and Cash Balance always reconcile with each other.
 // Commission: 0.40% on every buy and sell.
 // ---------------------------------------------------------------
 
 // Bump this version whenever the demo data changes so existing browsers pick up the new data automatically
-export const DEMO_DATA_VERSION = 'demo-v4';
+export const DEMO_DATA_VERSION = 'demo-v5';
 
 export const DEMO_ACCOUNT = {
   uid: 'demo-tanvir-l84419',
@@ -32,15 +32,15 @@ const RAW_TRADES = [
   ['2026-11-10', 'BUY', 'SQURPHARMA', 'A', 50, 212.3],
   ['2026-11-12', 'BUY', 'GP', 'A', 20, 301.0],
   ['2026-11-12', 'BUY', 'ROBI', 'A', 100, 29.8],
-  ['2026-11-13', 'BUY', 'SHARPIND', 'Z', 500, 12.1],
-  ['2026-11-13', 'BUY', 'BDTHAIFOOD', 'B', 300, 18.9],
+  ['2026-11-15', 'BUY', 'SHARPIND', 'Z', 500, 12.1],
+  ['2026-11-15', 'BUY', 'BDTHAIFOOD', 'B', 300, 18.9],
   ['2026-11-17', 'BUY', 'BSRMSTEEL', 'A', 60, 94.2],
   ['2026-11-17', 'BUY', 'DUTCHBANGL', 'A', 150, 47.6],
   ['2026-11-18', 'SELL', 'SHARPIND', 'Z', 500, 13.6], // fully sold (profit)
   ['2026-11-19', 'BUY', 'BRACBANK', 'A', 50, 66.2],
   ['2026-11-19', 'SELL', 'ROBI', 'A', 40, 30.9], // partial sale
-  ['2026-11-20', 'BUY', 'BSC', 'A', 40, 114.5],
-  ['2026-11-21', 'SELL', 'BDTHAIFOOD', 'B', 300, 18.1], // fully sold (loss)
+  ['2026-11-22', 'BUY', 'BSC', 'A', 40, 114.5],
+  ['2026-11-23', 'SELL', 'BDTHAIFOOD', 'B', 300, 18.1], // fully sold (loss)
   ['2026-11-24', 'BUY', 'LHB', 'A', 120, 56.8],
   ['2026-11-24', 'SELL', 'CITYBANK', 'A', 100, 30.2], // partial sale
   ['2026-11-25', 'BUY', 'NAVANAPHAR', 'B', 80, 44.3],

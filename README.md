@@ -124,6 +124,28 @@ To try the mobile version on your PC, run `npm run dev:mobile`.
 ### Limits to know about
 - The PC server uses plain HTTP because it is meant for localhost. If you expose it on the internet, put it behind HTTPS and use a stronger session store.
 - Mobile data is only as safe as the phone and the browser. Keep backup files private.
+## Project structure
+
+```text
+src/App.jsx                  entry: picks AuthScreen or Dashboard
+src/hooks/                   state and logic (usePortfolioApp composes the groups)
+src/components/              UI sections (header, KPI cards, calendar, tables, dividend modal ...)
+src/utils/                   pure logic: portfolioCalc.js, tradingCalendar.js, format, validation
+src/pdfParser.js             PDF reading and validation (runs in the browser)
+src/storage.js               PC (PostgreSQL API) or mobile (IndexedDB) storage adapter
+server/index.js              Express API for the PC version
+tests/                       unit and regression tests (npm test)
+docs/                        SYSTEM_DESIGN.md, TEST_REPORT.md, CLOUD_ARCHITECTURE_v1.1.0.md
+```
+
+## Testing
+
+```bash
+npm test        # runs the unit and regression tests (Vitest)
+```
+
+See `docs/TEST_REPORT.md` for what was tested and what is still untested.
+
 ## Troubleshooting (PC version)
 
 - **"Cannot reach the local server" / `NetworkError when attempting to fetch resource`** on the login page: the API server is not reachable.
@@ -133,6 +155,20 @@ To try the mobile version on your PC, run `npm run dev:mobile`.
   4. The PC build only works together with a local server. A public deployment (for example on Vercel) cannot reach a server on your PC, so host the **mobile build** there instead (`npm run build:mobile`, output folder `dist-mobile`).
 
 ## Changelog
+
+### 1.0.2
+- **Calendar:** trading days are calculated per month (Friday and Saturday are closed); trade days, portfolio-upload days and days without activity are shown with separate markers. A portfolio upload is no longer treated as a trade.
+- **Statement values:** Active Share Buying Cost and Market Value show the official PDF totals exactly as stored (labelled "Official PDF value"). When trades exist after the statement, or a search filter is active, values are labelled as calculated. A warning appears if the holdings rows read from the PDF do not add up to the official total.
+- **Dividends:** "+N more" opens a dialog listing every dividend share with holding, record date, payment date and amount.
+- **PDFs:** documents get a stable `docId` and `contentHash`; trades keep a `sourceDocId`. A PDF that looks like a brokerage document but cannot be read is **kept for review** ("Needs review") instead of being lost. Share names wrapped over two lines and share names with digits are read correctly.
+- **Code:** `App.jsx` is split into hooks, components and pure utility modules (screens verified identical before and after the split). Added unit and regression tests.
+- **Docs:** `docs/SYSTEM_DESIGN.md`, `docs/TEST_REPORT.md`, `docs/CLOUD_ARCHITECTURE_v1.1.0.md`.
+- **Demo data:** all demo trades fall on Sunday to Thursday.
+- **Calendar with "Pin top" off:** the calendar is no longer covered by the Per-Day Trading section.
+- **New trade note layout:** the BRAC EPL note without an "Accrued Interest" column and with `Trading Date : From: 06-Dec-2026 To: ...` is now read (buy and sell rows, date, balances).
+- **Same-day statements:** a trade on the statement's own date is treated as "after the statement" only when the printed balances prove it (statement ledger = note opening balance). Cash and holdings then follow the note (for example closing balance 441.13).
+- **Realized profit:** a share bought before the first trade note and sold later now uses the statement's cost, not the sell price (this used to show a sale profit as a loss).
+- **Needs review:** uploading a file again after it can be read replaces its "Needs review" entry.
 
 ### 1.0.1
 - Fixed: the calendar is no longer covered by the table header (the table now has its own stacking layer).

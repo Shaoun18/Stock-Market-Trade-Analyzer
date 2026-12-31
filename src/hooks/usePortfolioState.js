@@ -21,6 +21,7 @@ export function usePortfolioState(ctx) {
   const [loadError, setLoadError] = useState('');
 
   const [isDividendModalOpen, setIsDividendModalOpen] = useState(false);
+  const [calendarPnlMode, setCalendarPnlMode] = useState('TOTAL'); // 'TOTAL' | 'DAILY'
   const [statusFilter, setStatusFilter] = useState('ALL');
 
   const [sectorFilter, setSectorFilter] = useState('ALL');
@@ -67,5 +68,5 @@ export function usePortfolioState(ctx) {
 
   const [customEndDate, setCustomEndDate] = useState('');
 
-  return { isDividendModalOpen, setIsDividendModalOpen, trades, setTrades, commRate, commRateLabel, marketPrices, setMarketPrices, statementSnapshots, setStatementSnapshots, importedHashes, setImportedHashes, workspaceReadyRef, loadError, setLoadError, statusFilter, setStatusFilter, sectorFilter, setSectorFilter, pinTop, setPinTop, pdfsByDate, setPdfsByDate, selectedPdfId, setSelectedPdfId, activeTab, setActiveTab, selectedDate, setSelectedDate, calendarMonth, setCalendarMonth, isCalendarOpen, setIsCalendarOpen, searchQuery, setSearchQuery, selectedChartSymbol, setSelectedChartSymbol, uploadStatus, setUploadStatus, isUploading, setIsUploading, showLeftPdf, setShowLeftPdf, fileInputRef, calendarPopoverRef, summaryFilter, setSummaryFilter, summaryTradeTypeFilter, setSummaryTradeTypeFilter, customStartDate, setCustomStartDate, customEndDate, setCustomEndDate };
+  return { calendarPnlMode, setCalendarPnlMode, isDividendModalOpen, setIsDividendModalOpen, trades, setTrades, commRate, commRateLabel, marketPrices, setMarketPrices, statementSnapshots, setStatementSnapshots, importedHashes, setImportedHashes, workspaceReadyRef, loadError, setLoadError, statusFilter, setStatusFilter, sectorFilter, setSectorFilter, pinTop, setPinTop, pdfsByDate, setPdfsByDate, selectedPdfId, setSelectedPdfId, activeTab, setActiveTab, selectedDate, setSelectedDate, calendarMonth, setCalendarMonth, isCalendarOpen, setIsCalendarOpen, searchQuery, setSearchQuery, selectedChartSymbol, setSelectedChartSymbol, uploadStatus, setUploadStatus, isUploading, setIsUploading, showLeftPdf, setShowLeftPdf, fileInputRef, calendarPopoverRef, summaryFilter, setSummaryFilter, summaryTradeTypeFilter, setSummaryTradeTypeFilter, customStartDate, setCustomStartDate, customEndDate, setCustomEndDate };
 }

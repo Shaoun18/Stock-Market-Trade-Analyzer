@@ -1,8 +1,10 @@
+import { fmt } from '../utils/format';
 import { isTradingWeekday } from '../utils/tradingCalendar.js';
+import { pnlSign } from '../utils/dailyPnl.js';
 import { Calendar, ChevronLeft, ChevronRight, Search, Upload, FileText, Info, AlertCircle, CheckCircle2, X } from 'lucide-react';
 
 export default function ControlsBar({ ctx }) {
-  const { activePdfToDisplay, calendarActivity, calendarDays, calendarMonth, calendarMonthStats, calendarPopoverRef, fileInputRef, handlePdfUpload, handleSelectTradeDate, isCalendarOpen, isUploading, markedTradeDates, pdfsByDate, pdfsForSelectedDate, searchQuery, selectedDate, setCalendarMonth, setIsCalendarOpen, setSearchQuery, setSelectedPdfId, setShowLeftPdf, setUploadStatus, showLeftPdf, uploadStatus } = ctx;
+  const { activePdfToDisplay, calendarActivity, calendarDays, calendarMonth, calendarMonthStats, calendarPnl, calendarPnlCounts, calendarPnlMode, calendarPopoverRef, fileInputRef, handlePdfUpload, handleSelectTradeDate, isCalendarOpen, isUploading, markedTradeDates, pdfsByDate, pdfsForSelectedDate, searchQuery, selectedDate, setCalendarMonth, setCalendarPnlMode, setIsCalendarOpen, setSearchQuery, setSelectedPdfId, setShowLeftPdf, setUploadStatus, showLeftPdf, uploadStatus } = ctx;
   return (
   <section className="relative z-40 bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2.5 sm:space-y-3">
                 <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5 sm:gap-3">
@@ -69,6 +71,12 @@ export default function ControlsBar({ ctx }) {
                               ? pdfsByDate[cell.dateStr].length
                               : 0;
                             const isSelected = selectedDate === cell.dateStr;
+                            const pnl = calendarPnl[cell.dateStr];
+                            const sign = pnlSign(pnl, calendarPnlMode);
+                            const signed = (n) => `${n >= 0 ? '+' : '-'}৳${fmt(Math.abs(n))}`;
+                            const pnlText = pnl
+                              ? ` | Net gain/loss ${signed(pnl.total)}${pnl.change !== null ? ` (${signed(pnl.change)} vs ${pnl.previousDate})` : ''}`
+                              : '';
                             const activityText =
                               act.trade && act.portfolio
                                 ? 'Traded + portfolio uploaded'
@@ -85,7 +93,8 @@ export default function ControlsBar({ ctx }) {
                                 key={cell.dateStr}
                                 type="button"
                                 onClick={() => handleSelectTradeDate(cell.dateStr)}
-                                title={`${cell.dateStr}: ${activityText}${pdfCount > 0 ? ` (${pdfCount} PDF stored)` : ''}${act.review ? ' - a PDF needs review' : ''}`}
+                                title={`${cell.dateStr}: ${activityText}${pdfCount > 0 ? ` (${pdfCount} PDF stored)` : ''}${act.review ? ' - a PDF needs review' : ''}${pnlText}`}
+                                aria-label={`${cell.dateStr}${sign ? `, ${sign} day` : ''}`}
                                 className={`relative h-9 rounded-lg text-xs font-semibold flex flex-col items-center justify-center transition-all ${isSelected
                                   ? 'bg-[#0B2B4C] text-white shadow-sm'
                                   : act.trade
@@ -98,6 +107,17 @@ export default function ControlsBar({ ctx }) {
                                   } ${act.review && !isSelected ? 'ring-1 ring-amber-400' : ''}`}
                               >
                                 <span>{cell.day}</span>
+                                {sign && (
+                                  <span
+                                    data-pnl={sign}
+                                    className={`absolute top-0 right-0.5 text-[11px] leading-none ${sign === 'profit'
+                                      ? isSelected ? 'text-green-300' : 'text-green-600'
+                                      : isSelected ? 'text-red-300' : 'text-red-600'
+                                      }`}
+                                  >
+                                    {sign === 'profit' ? '▲' : '▼'}
+                                  </span>
+                                )}
                                 {isMarked && (
                                   <span className="flex gap-0.5 mt-0.5">
                                     {act.trade && (
@@ -126,6 +146,28 @@ export default function ControlsBar({ ctx }) {
                             <span className="flex items-center gap-1.5">
                               <span className="w-2.5 h-2.5 rounded-full border border-slate-300 inline-block" />
                               No activity
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-1.5">
+                            <span className="flex items-center gap-2">
+                              <span className="font-bold text-green-600">▲ Profit {calendarPnlCounts.profit}</span>
+                              <span className="font-bold text-red-600">▼ Loss {calendarPnlCounts.loss}</span>
+                            </span>
+                            <span className="flex rounded-lg border border-slate-200 p-0.5" role="group" aria-label="Profit and loss marking">
+                              {[['TOTAL', 'Total'], ['DAILY', 'Daily change']].map(([mode, label]) => (
+                                <button
+                                  key={mode}
+                                  type="button"
+                                  aria-pressed={calendarPnlMode === mode}
+                                  onClick={() => setCalendarPnlMode(mode)}
+                                  title={mode === 'TOTAL'
+                                    ? "Colour by the total net gain/loss printed on that day's statement"
+                                    : 'Colour by the change since the previous statement'}
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${calendarPnlMode === mode ? 'bg-[#0B2B4C] text-white' : 'text-slate-500'}`}
+                                >
+                                  {label}
+                                </button>
+                              ))}
                             </span>
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">

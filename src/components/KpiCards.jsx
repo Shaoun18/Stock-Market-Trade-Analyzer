@@ -87,7 +87,7 @@ export default function KpiCards({ ctx }) {
                   </p>
                   {portfolioSummary.rowsMismatch && (
                     <p className="text-[10px] mt-0.5 font-semibold text-amber-600">
-                      ⚠ Holdings read from the PDF add up to ৳{fmt(portfolioSummary.rowsCostSum)}; the statement total is shown. Some rows may not have been read.
+                      ⚠ The share table adds up to ৳{fmt(portfolioSummary.rowsCostSum)}; the statement total is shown. Check for trades the statement does not include, or PDF rows that could not be read.
                     </p>
                   )}
                 </div>

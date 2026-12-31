@@ -8,6 +8,7 @@ import { usePdfUpload } from './usePdfUpload.js';
 import { usePortfolioViews } from './usePortfolioViews.js';
 import { usePortfolioCalculations } from './usePortfolioCalculations.js';
 import { useSummaryCalculations } from './useSummaryCalculations.js';
+import { useImportExport } from './useImportExport.js';
 
 export function usePortfolioApp() {
   const ctx = {};
@@ -20,5 +21,6 @@ export function usePortfolioApp() {
   Object.assign(ctx, usePortfolioViews(ctx));
   Object.assign(ctx, usePortfolioCalculations(ctx));
   Object.assign(ctx, useSummaryCalculations(ctx));
+  Object.assign(ctx, useImportExport(ctx));
   return ctx;
 }

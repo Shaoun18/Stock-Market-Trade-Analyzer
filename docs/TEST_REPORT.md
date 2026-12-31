@@ -1,4 +1,21 @@
-# Test Report: v1.0.2
+# Test Report
+
+## v1.1.0
+
+Environment: headless Chromium (Playwright), Vitest. The PC server code is unchanged in this release.
+
+| Check | Result |
+|---|---|
+| Unit tests (`npm test`) | 58 passed, 0 failed |
+| Production dependency audit (`npm audit --omit=dev`, after adding the PDF libraries) | 0 vulnerabilities |
+| PDF export, Last 1 Month and a custom range with "Sold Shares" | files downloaded; period, filter, investor and share rows verified by reading the PDF text |
+| CSV export, template download, import | 1 new row imported, 1 duplicate skipped, 1 invalid date reported; the trade survived a reload |
+| Calendar markers | profit and loss days shown in Total mode; Daily change mode compares with the previous statement |
+| PC mode (server with an in-memory database): CSV import, PDF export, log out and in | imported trade persisted; PDF contained it |
+| Real PostgreSQL | **not tested** |
+| Real phone | **not tested** |
+
+## v1.0.2
 
 Date of test run: December 2026. Environment: headless Chromium driven by Playwright, Node.js, Vitest 2, and an **in-memory PostgreSQL emulator (pg-mem)** for the API tests. A real PostgreSQL server was not available in the test environment, so database behaviour under real load is **not verified**.
 

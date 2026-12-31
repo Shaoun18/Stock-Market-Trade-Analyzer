@@ -87,6 +87,8 @@ To try the mobile version on your PC, run `npm run dev:mobile`.
 - KPI cards for deposit, cash balance, buying cost, net gain/loss, and cash dividend receivable. They follow the selected date (as-of view).
 - Current vs sold-out shares, and sector filters.
 - Per-day trading and buying/selling summary with custom date ranges.
+- **Export / Import** on the Buying & Selling Summary: PDF report and CSV export for the selected range; CSV import with a template (see below).
+- Calendar profit/loss markers (green ▲ / red ▼) with a Total or Daily-change view.
 - Demo account (browser only): `tanvir@lankabangla.demo` / `password123`.
 
 ## Security
@@ -124,6 +126,22 @@ To try the mobile version on your PC, run `npm run dev:mobile`.
 ### Limits to know about
 - The PC server uses plain HTTP because it is meant for localhost. If you expose it on the internet, put it behind HTTPS and use a stronger session store.
 - Mobile data is only as safe as the phone and the browser. Keep backup files private.
+## Importing trades from CSV
+
+Buying & Selling Summary -> **Import** -> **Download CSV template**, fill it, then **Import trades from CSV**.
+
+| Column | Rule |
+|---|---|
+| `date` | `YYYY-MM-DD` |
+| `type` | `BUY` or `SELL` |
+| `symbol` | trading code, for example `BRACBANK` |
+| `group` | one letter, default `A` |
+| `qty` | positive whole number |
+| `price` | greater than 0 |
+| `commission` | optional; calculated with your detected rate when empty |
+
+A trade dated on or before a Portfolio Statement is treated as already included in that statement's holdings.
+
 ## Project structure
 
 ```text
@@ -135,7 +153,7 @@ src/pdfParser.js             PDF reading and validation (runs in the browser)
 src/storage.js               PC (PostgreSQL API) or mobile (IndexedDB) storage adapter
 server/index.js              Express API for the PC version
 tests/                       unit and regression tests (npm test)
-docs/                        SYSTEM_DESIGN.md, TEST_REPORT.md, CLOUD_ARCHITECTURE_v1.1.0.md
+docs/                        SYSTEM_DESIGN.md, TEST_REPORT.md, CLOUD_ARCHITECTURE_PLAN.md
 ```
 
 ## Testing
@@ -156,22 +174,8 @@ See `docs/TEST_REPORT.md` for what was tested and what is still untested.
 
 ## Changelog
 
-### 1.0.2
-- **Calendar:** trading days are calculated per month (Friday and Saturday are closed); trade days, portfolio-upload days and days without activity are shown with separate markers. A portfolio upload is no longer treated as a trade.
-- **Statement values:** Active Share Buying Cost and Market Value show the official PDF totals exactly as stored (labelled "Official PDF value"). When trades exist after the statement, or a search filter is active, values are labelled as calculated. A warning appears if the holdings rows read from the PDF do not add up to the official total.
-- **Dividends:** "+N more" opens a dialog listing every dividend share with holding, record date, payment date and amount.
-- **PDFs:** documents get a stable `docId` and `contentHash`; trades keep a `sourceDocId`. A PDF that looks like a brokerage document but cannot be read is **kept for review** ("Needs review") instead of being lost. Share names wrapped over two lines and share names with digits are read correctly.
-- **Code:** `App.jsx` is split into hooks, components and pure utility modules (screens verified identical before and after the split). Added unit and regression tests.
-- **Docs:** `docs/SYSTEM_DESIGN.md`, `docs/TEST_REPORT.md`, `docs/CLOUD_ARCHITECTURE_v1.1.0.md`.
-- **Demo data:** all demo trades fall on Sunday to Thursday.
-- **Calendar with "Pin top" off:** the calendar is no longer covered by the Per-Day Trading section.
-- **New trade note layout:** the BRAC EPL note without an "Accrued Interest" column and with `Trading Date : From: 06-Dec-2026 To: ...` is now read (buy and sell rows, date, balances).
-- **Same-day statements:** a trade on the statement's own date is treated as "after the statement" only when the printed balances prove it (statement ledger = note opening balance). Cash and holdings then follow the note (for example closing balance 441.13).
-- **Realized profit:** a share bought before the first trade note and sold later now uses the statement's cost, not the sell price (this used to show a sale profit as a loss).
-- **Needs review:** uploading a file again after it can be read replaces its "Needs review" entry.
+See [Changelog.md](Changelog.md).
 
-### 1.0.1
-- Fixed: the calendar is no longer covered by the table header (the table now has its own stacking layer).
-- Fixed: PC login could fail with a network error when the browser resolved `localhost` to IPv6 or Vite ran on a port other than 5173. The server now listens on IPv4 and IPv6 loopback and accepts any local port.
-- Improved: a clear message is shown when the local server cannot be reached.
-- Improved: PDF record IDs are generated with `crypto.randomUUID()` instead of `Math.random()`.
+## License
+
+MIT. See [LICENSE.txt](LICENSE.txt).

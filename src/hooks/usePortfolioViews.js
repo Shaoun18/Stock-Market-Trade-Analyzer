@@ -1,8 +1,9 @@
+import { computeDailyPnl, countPnlDays } from '../utils/dailyPnl.js';
 import { classifyActivity, summarizeMonth } from '../utils/tradingCalendar.js';
 import { useMemo } from 'react';
 
 export function usePortfolioViews(ctx) {
-  const { calendarMonth, currentUser, marketPrices, pdfsByDate, selectedDate, selectedPdfId, statementSnapshots, trades } = ctx;
+  const { calendarMonth, calendarPnlMode, currentUser, marketPrices, pdfsByDate, selectedDate, selectedPdfId, statementSnapshots, trades } = ctx;
 
   const markedTradeDates = useMemo(() => {
       const set = new Set();
@@ -89,5 +90,12 @@ export function usePortfolioViews(ctx) {
     [calendarMonth, calendarActivity]
   );
 
-  return { calendarActivity, calendarMonthStats, markedTradeDates, pdfsForSelectedDate, allUploadedPdfs, activePdfToDisplay, hasAnyUploadedPdf, asOfDate, snapshotDates, latestStatementSnapshot, asOfTrades, asOfPrices, latestDataDate, effectiveDepositAmount };
+  // Profit / loss per statement day for the calendar markers
+  const calendarPnl = useMemo(() => computeDailyPnl(statementSnapshots), [statementSnapshots]);
+  const calendarPnlCounts = useMemo(
+    () => countPnlDays(calendarPnl, calendarMonth.getFullYear(), calendarMonth.getMonth(), calendarPnlMode),
+    [calendarPnl, calendarMonth, calendarPnlMode]
+  );
+
+  return { calendarPnl, calendarPnlCounts, calendarActivity, calendarMonthStats, markedTradeDates, pdfsForSelectedDate, allUploadedPdfs, activePdfToDisplay, hasAnyUploadedPdf, asOfDate, snapshotDates, latestStatementSnapshot, asOfTrades, asOfPrices, latestDataDate, effectiveDepositAmount };
 }

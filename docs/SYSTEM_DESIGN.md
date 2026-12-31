@@ -1,4 +1,4 @@
-# System Design (as implemented in v1.0.2)
+# System Design (as implemented in v1.1.0)
 
 This document describes what the repository actually does. Where something could not be verified it is marked **UNKNOWN** with what to inspect.
 
@@ -88,6 +88,12 @@ Because the random `id` is not referenced by any user, trade, or snapshot, issui
 - **Trade after the statement:** a later date always counts. On the statement's own date a trade counts as "after" only when the printed balances prove it: the statement ledger equals the trade note's opening balance (`src/utils/snapshotRules.js`).
 - **Cost of a sale:** average cost. For a share held at the statement date the pool starts from the statement's holding (cost and quantity) and follows later buys and sells; otherwise it uses the recorded buys.
 - **Commission:** the printed commission of each trade; the rate is detected from those figures (`src/commission.js`) and only used when a figure is missing.
+
+## 4b. Export, import and calendar markers (v1.1.0)
+
+- **PDF export:** `utils/summaryReport.js` builds a report model from the same numbers shown on screen; `utils/pdfTemplates.js` draws it with jsPDF and autotable (loaded on demand). Everything happens in the browser.
+- **CSV:** `utils/tradeCsv.js` (template, export, validation, de-duplication by date, type, symbol, quantity and price). Imported trades have `sourceDocId: 'csv-import'` and go through the normal workspace save.
+- **Calendar markers:** `utils/dailyPnl.js` uses only the net gain printed on each day's Portfolio Statement.
 
 ## 5. Caching: what exists, where, and how it is invalidated
 

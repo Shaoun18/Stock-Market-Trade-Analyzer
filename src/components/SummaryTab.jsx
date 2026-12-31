@@ -1,7 +1,8 @@
 import { fmt } from '../utils/format';
+import SummaryExportImport from './SummaryExportImport.jsx';
 
 export default function SummaryTab({ ctx }) {
-  const { commRateLabel, customEndDate, customStartDate, otherFees, setCustomEndDate, setCustomStartDate, setSummaryFilter, setSummaryTradeTypeFilter, summaryFilter, summaryShareBreakdown, summaryStats, summaryTradeTypeFilter, summaryTrades } = ctx;
+  const { commRateLabel, customEndDate, customStartDate, otherFees, setCustomEndDate, setCustomStartDate, setSummaryFilter, setSummaryTradeTypeFilter, summaryFilter, summaryShareBreakdown, summaryStats, summaryTradeTypeFilter, summaryTrades, transferStatus } = ctx;
   return (
   <section className="space-y-5">
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4">
@@ -15,6 +16,7 @@ export default function SummaryTab({ ctx }) {
                   </div>
   
                   <div className="flex flex-wrap items-center gap-2">
+                    <SummaryExportImport ctx={ctx} />
                     {[
                       { id: '1M', label: 'Last 1 Month' },
                       { id: '1Y', label: 'Last 1 Year' },
@@ -34,6 +36,18 @@ export default function SummaryTab({ ctx }) {
                     ))}
                   </div>
   
+                  {transferStatus && (
+                    <p
+                      role="status"
+                      className={`w-full text-xs font-semibold rounded-xl border px-3 py-2 ${transferStatus.type === 'success'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-rose-50 text-rose-700 border-rose-200'
+                        }`}
+                    >
+                      {transferStatus.message}
+                    </p>
+                  )}
+
                   {summaryFilter === 'CUSTOM' && (
                     <div className="w-full pt-3 border-t border-slate-100 flex flex-wrap items-center gap-3">
                       <div className="flex items-center gap-2 text-xs">

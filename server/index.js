@@ -17,7 +17,7 @@ const PDF_STORAGE_DIR = path.join(ROOT_DIR, 'storage', 'pdfs');
 
 const PORT = Number(process.env.PORT || 5000);
 const PUBLIC_URL = process.env.PUBLIC_URL || `http://localhost:${PORT}`;
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;  // 30 days
 
 // Create the local PDF folder on first start
 fs.mkdirSync(PDF_STORAGE_DIR, { recursive: true });

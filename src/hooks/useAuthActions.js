@@ -17,24 +17,16 @@ export function useAuthActions(ctx) {
     setLoginTouched({});
   };
 
-  // One-click demo from the sign-in screen
-  const handleDemoLogin = async () => {
-    setAuthError('');
-    setIsAuthLoading(true);
-    try {
-      await enterDemo();
-    } catch (err) {
-      setAuthError(`Demo could not start: ${err.message}`);
-    } finally {
-      setIsAuthLoading(false);
-    }
-  };
-
   const handleResetDemo = async () => {
     if (!window.confirm('Reset the demo account to its original one-year data?')) return;
-    await ensureDemoAccount(true);
-    await loadWorkspaceData(currentUser);
-    setUploadStatus({ type: 'success', message: 'Demo data restored.' });
+    setUploadStatus({ type: 'success', message: 'Restoring demo data...' });
+    try {
+      await ensureDemoAccount(true);
+      await loadWorkspaceData(currentUser);
+      setUploadStatus({ type: 'success', message: 'Demo data restored.' });
+    } catch (err) {
+      setUploadStatus({ type: 'error', message: `Demo reset failed: ${err.message}` });
+    }
   };
 
   const handleSignIn = async (e) => {
@@ -197,5 +189,5 @@ export function useAuthActions(ctx) {
       setActiveTab('full');
     };
 
-  return { handleDemoLogin, handleResetDemo, handleSignIn, handleSignUp, handleBackupExport, handleBackupImport, handleLogout };
+  return { handleResetDemo, handleSignIn, handleSignUp, handleBackupExport, handleBackupImport, handleLogout };
 }

@@ -3,7 +3,7 @@ import { SECTOR_MAP } from './sectors.js';
 // One year (2026) of deterministic demo data: Sunday-Thursday trades and a Portfolio Statement every Thursday.
 // Cost basis is the weighted moving average, the same method the app uses.
 // Bump the version whenever this data changes so existing browsers are re-seeded.
-export const DEMO_DATA_VERSION = 'demo-v6';
+export const DEMO_DATA_VERSION = 'demo-v7';
 
 export const DEMO_ACCOUNT = {
   uid: 'demo-tanvir-l84419',
@@ -69,10 +69,11 @@ function buildDemo() {
       .filter(([, p]) => p.qty > 0)
       .map(([sym, p]) => {
         const marketValue = r2(p.qty * prices[sym]);
+        const totalCost = r2(p.cost);
         return {
           instrument: sym, group: groups[sym], qty: p.qty, salableQty: p.qty,
-          avgCostWithComm: r2(p.cost / p.qty), totalCostWithComm: r2(p.cost),
-          marketPrice: prices[sym], marketValue, unrealizedGainLoss: r2(marketValue - p.cost)
+          avgCostWithComm: r2(p.cost / p.qty), totalCostWithComm: totalCost,
+          marketPrice: prices[sym], marketValue, unrealizedGainLoss: r2(marketValue - totalCost)
         };
       });
     const cost = holdings.reduce((a, h) => a + h.totalCostWithComm, 0);

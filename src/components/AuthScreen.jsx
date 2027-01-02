@@ -2,7 +2,7 @@ import { TrendingUp, AlertCircle, Mail, Lock, User, Hash, Building2 } from 'luci
 import { APP_MODE } from '../storage.js';
 
 export default function AuthScreen({ ctx }) {
-  const { authError, authMode, handleSignIn, handleSignUp, isAuthLoading, loginEmail, loginPassword, loginTouched, loginValidationErrors, setAuthError, setAuthMode, setLoginEmail, setLoginPassword, setLoginTouched, setSignupBoId, setSignupBrokerage, setSignupClientCode, setSignupEmail, setSignupName, setSignupPassword, setSignupTouched, signupBoId, signupBrokerage, signupClientCode, signupEmail, signupName, signupPassword, signupTouched, signupValidationErrors } = ctx;
+  const { handleDemoLogin, authError, authMode, handleSignIn, handleSignUp, isAuthLoading, loginEmail, loginPassword, loginTouched, loginValidationErrors, setAuthError, setAuthMode, setLoginEmail, setLoginPassword, setLoginTouched, setSignupBoId, setSignupBrokerage, setSignupClientCode, setSignupEmail, setSignupName, setSignupPassword, setSignupTouched, signupBoId, signupBrokerage, signupClientCode, signupEmail, signupName, signupPassword, signupTouched, signupValidationErrors } = ctx;
   const showLoginEmailErr = loginTouched.email && loginValidationErrors.email;
   const showLoginPassErr = loginTouched.password && loginValidationErrors.password;
   const showSignupNameErr = signupTouched.name && signupValidationErrors.name;
@@ -109,6 +109,15 @@ export default function AuthScreen({ ctx }) {
                 </button>
               </div>
   
+              {/* <button
+                type="button"
+                onClick={handleDemoLogin}
+                disabled={isAuthLoading}
+                className="w-full mb-4 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-[#0B2B4C] text-sm font-bold shadow"
+              >
+                ডেমো দেখুন (Explore demo with 1 year of data)
+              </button> */}
+
               {authError && (
                 <div className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-semibold flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />

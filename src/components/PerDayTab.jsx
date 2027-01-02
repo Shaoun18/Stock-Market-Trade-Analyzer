@@ -1,7 +1,7 @@
 import { Calendar } from 'lucide-react';
 
 export default function PerDayTab({ ctx }) {
-  const { commRate, commRateLabel, fullShareHoldings, perDayTrades, selectedDate } = ctx;
+  const { commRate, commRateLabel, perDayTrades, salesById, selectedDate } = ctx;
   return (
   <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
@@ -50,23 +50,8 @@ export default function PerDayTab({ ctx }) {
                             Number(tr.commission) > 0
                               ? Number(tr.commission)
                               : Number((gross * commRate).toFixed(2));
-                          const matchedHolding = fullShareHoldings.find(
-                            (h) => h.instrument === tr.instrument.toUpperCase()
-                          );
-                          const effectiveBuyPriceWithComm =
-                            Number(tr.buyPrice) > 0
-                              ? Number(tr.buyPrice) * (1 + commRate)
-                              : matchedHolding?.avgBuyPrice || Number(tr.sellPrice) * (1 + commRate);
-                          const pnl =
-                            tr.type === 'SELL'
-                              ? Number(
-                                (
-                                  gross -
-                                  comm -
-                                  effectiveBuyPriceWithComm * Number(tr.qty)
-                                ).toFixed(2)
-                              )
-                              : -comm;
+                          // Sell rows show realized profit or loss; buy rows show the commission paid
+                          const pnl = tr.type === 'SELL' ? Number((salesById[tr.id]?.realized ?? -comm).toFixed(2)) : -comm;
                           return (
                             <tr key={tr.id} className="hover:bg-slate-50">
                               <td className="py-3.5 px-4 font-mono text-xs text-slate-600">

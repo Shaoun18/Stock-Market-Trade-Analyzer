@@ -1,3 +1,6 @@
+import { DEMO_ACCOUNT, DEMO_DATA_VERSION, INITIAL_DEMO_TRADES, DEMO_MARKET_PRICES, DEMO_STATEMENT_SNAPSHOTS } from './demoData.js';
+import { statementLines, tradeNoteLines, linesToPdf } from './utils/samplePdfs.js';
+
 // ---------------------------------------------------------------
 // Storage adapter: one codebase, two storage back ends.
 //   PC     (npm run dev + npm run server) -> PostgreSQL + PDFs on the PC's disk
@@ -394,11 +397,64 @@ const impl = APP_MODE === 'mobile' ? mobileStorage : pcStorage;
 export const signIn = impl.signIn;
 export const signUp = impl.signUp;
 export const signOut = impl.signOut;
-export const exportBackup = impl.exportBackup;
-export const importBackup = impl.importBackup;
-export const loadWorkspace = impl.loadWorkspace;
-export const saveWorkspace = impl.saveWorkspace;
-export const savePdf = impl.savePdf;
+
+// The demo account always lives in the browser database, so every feature works for it in both modes
+export const isDemo = (uid) => String(uid || '').startsWith('demo-');
+const route = (name) => (uid, ...args) => (isDemo(uid) ? mobileStorage : impl)[name](uid, ...args);
+export const exportBackup = route('exportBackup');
+export const importBackup = route('importBackup');
+export const loadWorkspace = route('loadWorkspace');
+export const saveWorkspace = route('saveWorkspace');
+export const savePdf = route('savePdf');
+
+async function seedDemo(force) {
+  const uid = DEMO_ACCOUNT.uid;
+  const current = await idb('users', 'readonly', (s) => s.get(uid));
+  if (!force && current?.demoVersion === DEMO_DATA_VERSION) return;
+
+  const oldKeys = await idb('pdfs', 'readonly', (s) => s.getAllKeys());
+  for (const key of oldKeys.filter((k) => String(k).startsWith(`${uid}/`))) {
+    await idb('pdfs', 'readwrite', (s) => s.delete(key));
+  }
+
+  // Two readable sample PDFs: the latest statement and the latest trade day
+  const { jsPDF } = await import('jspdf');
+  const statementDate = Object.keys(DEMO_STATEMENT_SNAPSHOTS).sort().pop();
+  const tradeDate = INITIAL_DEMO_TRADES[INITIAL_DEMO_TRADES.length - 1].date;
+  const samples = [
+    ['PORTFOLIO_STATEMENT', statementDate, statementLines(DEMO_ACCOUNT, DEMO_STATEMENT_SNAPSHOTS[statementDate])],
+    ['TRADE_CONFIRMATION', tradeDate, tradeNoteLines(DEMO_ACCOUNT, tradeDate, INITIAL_DEMO_TRADES.filter((t) => t.date === tradeDate))]
+  ];
+  const pdfsByDate = {};
+  for (const [docType, date, lines] of samples) {
+    const name = `Sample_${docType}_${date}.pdf`;
+    const storageKey = `${uid}/${name}`;
+    const blob = new Blob([linesToPdf(jsPDF, lines)], { type: 'application/pdf' });
+    await idb('pdfs', 'readwrite', (s) => s.put({ key: storageKey, name, blob }));
+    (pdfsByDate[date] ||= []).push({ id: `demo-${docType}`, docId: `demo-${docType}`, status: 'PARSED', storageKey, name, date, docType });
+  }
+
+  await idb('workspaces', 'readwrite', (s) =>
+    s.put({
+      uid,
+      trades: INITIAL_DEMO_TRADES,
+      marketPrices: DEMO_MARKET_PRICES,
+      statementSnapshots: DEMO_STATEMENT_SNAPSHOTS,
+      importedHashes: [],
+      pdfsByDate,
+      updatedAt: Date.now()
+    })
+  );
+  const { password, ...profile } = DEMO_ACCOUNT;
+  await idb('users', 'readwrite', (s) => s.put({ ...profile, demoVersion: DEMO_DATA_VERSION }));
+}
+
+let seeding = null;
+// Creates the demo workspace on first use; force = true restores the original demo data
+export function ensureDemoAccount(force = false) {
+  seeding = (seeding || Promise.resolve()).catch(() => {}).then(() => seedDemo(force));
+  return seeding;
+}
 
 // Ask the browser not to evict this site's storage automatically
 export async function requestPersistentStorage() {

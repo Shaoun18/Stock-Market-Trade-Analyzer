@@ -31,6 +31,8 @@ export function computeFullShareHoldings({ asOfPrices, asOfTrades, commRate, lat
           sellDates: [],
           realizedProfit: 0,
           historyPoints: [],
+          pool: { qty: 0, cost: 0 },
+          sales: [],
           postBuyQty: 0,
           postBuyCost: 0,
           postSellQty: 0
@@ -55,6 +57,8 @@ export function computeFullShareHoldings({ asOfPrices, asOfTrades, commRate, lat
         item.remainingQty += qty;
         item.totalBuyGross += gross;
         item.totalBuyCost += gross + comm;
+        item.pool.qty += qty;
+        item.pool.cost += gross + comm;
         if (isPostSnapshot) {
           item.postBuyQty += qty;
           item.postBuyCost += gross + comm;
@@ -89,6 +93,9 @@ export function computeFullShareHoldings({ asOfPrices, asOfTrades, commRate, lat
         if (isPostSnapshot && item.costPool && item.costPool.qty > 0) {
           // Shares held at the statement date: the statement's own cost (blended with later buys)
           avgBuyCostPerShareWithComm = item.costPool.cost / item.costPool.qty;
+        } else if (item.pool.qty > 0) {
+          // Weighted moving average of the shares held at the time of this sale
+          avgBuyCostPerShareWithComm = item.pool.cost / item.pool.qty;
         } else if (item.totalBoughtQty > 0) {
           avgBuyCostPerShareWithComm = item.totalBuyCost / item.totalBoughtQty;
         } else if (statementHolding[sym]) {
@@ -103,6 +110,12 @@ export function computeFullShareHoldings({ asOfPrices, asOfTrades, commRate, lat
           item.costPool.cost -= costOfSoldSharesWithComm;
         }
 
+        const fromPool = Math.min(qty, item.pool.qty);
+        if (fromPool > 0) {
+          item.pool.cost -= (item.pool.cost / item.pool.qty) * fromPool;
+          item.pool.qty -= fromPool;
+        }
+        item.sales.push({ id: tr.id, qty, cost: costOfSoldSharesWithComm, realized: sellNetProceeds - costOfSoldSharesWithComm });
         if (isPostSnapshot) item.postSellQty += qty;
         item.totalSoldQty += qty;
         item.remainingQty = Math.max(0, item.remainingQty - qty);
@@ -165,8 +178,7 @@ export function computeFullShareHoldings({ asOfPrices, asOfTrades, commRate, lat
             it.statementUnrealized = h.unrealizedGainLoss;
           } else {
             // The statement is older than some trades: combine the statement with the newer trades
-            const rawCost = h.totalCostWithComm + it.postBuyCost - it.postSellQty * h.avgCostWithComm;
-            const activeCost = remaining > 0 ? Math.max(0, rawCost) : 0;
+            const activeCost = remaining > 0 && it.costPool ? Math.max(0, it.costPool.cost) : 0;
             it.latestMarketPrice = asOfPrices[sym] || h.marketPrice;
             it.statementAvgCost = remaining > 0 ? activeCost / remaining : h.avgCostWithComm;
             it.statementActiveCost = activeCost;
@@ -189,9 +201,11 @@ export function computeFullShareHoldings({ asOfPrices, asOfTrades, commRate, lat
         const avgBuyPrice =
           item.statementAvgCost !== undefined
             ? item.statementAvgCost
-            : item.totalBoughtQty > 0
-              ? item.totalBuyCost / item.totalBoughtQty
-              : 0;
+            : item.pool?.qty > 0
+              ? item.pool.cost / item.pool.qty
+              : item.totalBoughtQty > 0
+                ? item.totalBuyCost / item.totalBoughtQty
+                : 0;
 
         const avgSellPrice =
           item.totalSoldQty > 0 ? item.totalSellGross / item.totalSoldQty : 0;
@@ -307,12 +321,42 @@ export function computePortfolioSummary({ fullShareHoldings, hasPostSnapshotTrad
     };
   }
 
+// Buying cost of a fully sold share (the same figure the table row shows)
+export const soldCost = (r) => (r.totalBuyCost > 0 ? r.totalBuyCost : Math.max(0, r.totalSellNetProceeds - r.realizedProfit));
+
+// Sector chips for the selected status: ALL / ACTIVE weigh by money still invested, SOLD by the cost of what was sold
+export function computeSectorStats({ rows, statusFilter, sectorOf }) {
+  const groups = {};
+  for (const r of rows) {
+    const active = r.remainingQty > 0;
+    if ((statusFilter === 'ACTIVE' && !active) || (statusFilter === 'SOLD' && active)) continue;
+    const name = sectorOf(r.instrument);
+    const g = (groups[name] ||= { name, count: 0, amount: 0 });
+    g.count += 1;
+    g.amount += statusFilter === 'SOLD' ? soldCost(r) : active ? r.activeCost : 0;
+  }
+  const total = Object.values(groups).reduce((a, g) => a + g.amount, 0);
+  return Object.values(groups)
+    .map((g) => ({ ...g, pct: total > 0 ? (g.amount / total) * 100 : 0 }))
+    .sort((a, b) => b.amount - a.amount || b.count - a.count);
+}
+
 export function computeHoldingsFooter({ latestStatementSnapshot, portfolioSummary, sectorFilter, statusFilter, visibleHoldings }) {
     const activeRows = visibleHoldings.filter((r) => r.remainingQty > 0);
     const sumInvested = activeRows.reduce((a, r) => a + r.activeCost, 0);
     const sumValue = activeRows.reduce((a, r) => a + r.activeMarketValue, 0);
     const sumNet = visibleHoldings.reduce((a, r) => a + r.totalNetProfit, 0);
     const commission = visibleHoldings.reduce((a, r) => a + r.totalCommission, 0);
+
+    // Sold view: what the sold shares cost and what was received for them
+    if (statusFilter === 'SOLD') {
+      return {
+        invested: visibleHoldings.reduce((a, r) => a + soldCost(r), 0),
+        value: visibleHoldings.reduce((a, r) => a + r.totalSellNetProceeds, 0),
+        commission,
+        net: sumNet
+      };
+    }
 
     // Use the statement's own totals whenever the visible rows are exactly the whole portfolio (or all current holdings)
     if (sectorFilter === 'ALL' && statusFilter === 'ALL') {
@@ -335,7 +379,7 @@ export function computeHoldingsFooter({ latestStatementSnapshot, portfolioSummar
     return { invested: sumInvested, value: sumValue, commission, net: sumNet };
   }
 
-export function computeSummaryShareBreakdown({ commRate, fullShareHoldings, summaryTradeTypeFilter, summaryTrades }) {
+export function computeSummaryShareBreakdown({ commRate, fullShareHoldings, summaryTradeTypeFilter, summaryTrades, salesById = {} }) {
     const holdingLookup = {};
     for (const h of fullShareHoldings) {
       holdingLookup[h.instrument] = h;
@@ -359,6 +403,8 @@ export function computeSummaryShareBreakdown({ commRate, fullShareHoldings, summ
           sellComm: 0,
           buyDates: [],
           sellDates: [],
+          soldCost: 0,
+          realized: 0,
           overallAvgBuyPrice: master ? master.avgBuyPrice : 0,
           latestMarketPrice: master ? master.latestMarketPrice : tr.sellPrice || tr.buyPrice
         };
@@ -382,6 +428,10 @@ export function computeSummaryShareBreakdown({ commRate, fullShareHoldings, summ
         entry.soldQty += qty;
         entry.soldGross += gross;
         entry.sellComm += comm;
+        const sale = salesById[tr.id];
+        const cost = sale ? sale.cost : qty * (map[sym].overallAvgBuyPrice || 0);
+        entry.soldCost += cost;
+        entry.realized += sale ? sale.realized : gross - comm - cost;
         if (!entry.sellDates.includes(tr.date)) entry.sellDates.push(tr.date);
       }
     }
@@ -391,16 +441,14 @@ export function computeSummaryShareBreakdown({ commRate, fullShareHoldings, summ
         const rangeAvgBuyPrice =
           item.boughtQty > 0
             ? (item.boughtGross + item.buyComm) / item.boughtQty
-            : item.overallAvgBuyPrice;
+            : item.soldQty > 0
+              ? item.soldCost / item.soldQty
+              : item.overallAvgBuyPrice;
 
         const avgSellPrice =
           item.soldQty > 0 ? item.soldGross / item.soldQty : 0;
 
-        // Exact realized profit on shares sold during this selected range (after both buy and sell commissions)
-        const soldNetProceeds = item.soldGross - item.sellComm;
-        const soldCostBasis = item.soldQty * rangeAvgBuyPrice;
-        const realizedNetProfit =
-          item.soldQty > 0 ? Number((soldNetProceeds - soldCostBasis).toFixed(2)) : 0;
+        const realizedNetProfit = item.soldQty > 0 ? Number(item.realized.toFixed(2)) : 0;
 
         return {
           ...item,

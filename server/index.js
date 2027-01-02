@@ -212,9 +212,10 @@ app.post('/api/auth/signup', authRateLimit, async (req, res) => {
     !isNonEmptyString(name) ||
     !isNonEmptyString(clientCode, 40) ||
     !isNonEmptyString(email, 200) ||
+    !/^\d{16}$/.test(String(boId || '')) ||
     !/^\S+@\S+\.\S+$/.test(email) ||
     typeof password !== 'string' ||
-    password.length < 6 ||
+    password.length < 8 ||
     password.length > 200
   ) {
     return res.status(400).json({ error: 'Please fill in all fields correctly.' });

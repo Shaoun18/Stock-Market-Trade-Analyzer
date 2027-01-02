@@ -372,4 +372,4 @@ export default function ShareDetailGraph({ shareRow, onClose }) {
             </div>
         </div>
     );
-}
+}

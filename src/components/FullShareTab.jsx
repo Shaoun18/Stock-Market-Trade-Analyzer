@@ -1,6 +1,7 @@
 import { lazy } from 'react';
 import { FileText } from 'lucide-react';
 import { fmt } from '../utils/format';
+import { soldCost } from '../utils/portfolioCalc.js';
 import { Suspense } from 'react';
 
 // Loaded on demand to keep the first page load small
@@ -8,6 +9,7 @@ const ShareDetailGraph = lazy(() => import('../ShareDetailGraph'));
 
 export default function FullShareTab({ ctx }) {
   const { activeShareForGraph, commRateLabel, fullShareHoldings, handleSelectTradeDate, holdingsFooter, latestDataDate, sectorFilter, sectorOf, sectorStats, selectedChartSymbol, selectedDate, setSectorFilter, setSelectedChartSymbol, setStatusFilter, shareStatusGroups, statusFilter, visibleHoldings } = ctx;
+  const inSector = (rows) => (sectorFilter === 'ALL' ? rows : rows.filter((r) => sectorOf(r.instrument) === sectorFilter));
   return (
   <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
@@ -71,12 +73,13 @@ export default function FullShareTab({ ctx }) {
                     ))}
                   </div>
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 text-[11px]">
+                    {statusFilter !== 'SOLD' && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-bold text-sky-700">Current:</span>
-                      {shareStatusGroups.active.length === 0 ? (
+                      {inSector(shareStatusGroups.active).length === 0 ? (
                         <span className="text-slate-400">—</span>
                       ) : (
-                        shareStatusGroups.active.map((r) => (
+                        inSector(shareStatusGroups.active).map((r) => (
                           <button
                             key={r.instrument}
                             type="button"
@@ -88,12 +91,14 @@ export default function FullShareTab({ ctx }) {
                         ))
                       )}
                     </div>
+                    )}
+                    {statusFilter !== 'ACTIVE' && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-bold text-purple-700">Sold Out:</span>
-                      {shareStatusGroups.soldOut.length === 0 ? (
+                      {inSector(shareStatusGroups.soldOut).length === 0 ? (
                         <span className="text-slate-400">—</span>
                       ) : (
-                        shareStatusGroups.soldOut.map((r) => (
+                        inSector(shareStatusGroups.soldOut).map((r) => (
                           <button
                             key={r.instrument}
                             type="button"
@@ -105,6 +110,7 @@ export default function FullShareTab({ ctx }) {
                         ))
                       )}
                     </div>
+                    )}
                   </div>
                 </div>
   
@@ -145,11 +151,7 @@ export default function FullShareTab({ ctx }) {
                           // A share bought before the first trade note (known only from a statement) has no recorded buy cost:
                           // derive its cost basis from what was received and the realized result
                           const costFromStatement = isSoldOutRow && !(row.totalBuyCost > 0);
-                          const investedAmt = isSoldOutRow
-                            ? costFromStatement
-                              ? Math.max(0, row.totalSellNetProceeds - row.realizedProfit)
-                              : row.totalBuyCost
-                            : row.activeCost;
+                          const investedAmt = isSoldOutRow ? soldCost(row) : row.activeCost;
                           const valueAmt = isSoldOutRow ? row.totalSellNetProceeds : row.activeMarketValue;
                           const isSelected = selectedChartSymbol === row.instrument;
                           return (
@@ -305,7 +307,7 @@ export default function FullShareTab({ ctx }) {
                       <tfoot>
                         <tr className="bg-slate-50 border-t-2 border-slate-200 text-sm font-bold text-slate-800">
                           <td className="py-3.5 px-4" colSpan={7}>
-                            TOTAL <span className="text-[11px] font-medium text-slate-500">(Buy Cost &amp; Market Value = current holdings only)</span>
+                            TOTAL <span className="text-[11px] font-medium text-slate-500">{statusFilter === 'SOLD' ? '(Buy Cost & amount received for sold shares)' : '(Buy Cost & Market Value = current holdings only)'}</span>
                           </td>
                           <td className="py-3.5 px-3 text-right">৳{fmt(holdingsFooter.invested)}</td>
                           <td className="py-3.5 px-3 text-right">৳{fmt(holdingsFooter.value)}</td>

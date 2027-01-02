@@ -107,6 +107,12 @@ export async function parseAndValidateTradePdf(file) {
     normalizedText.includes(kw)
   );
 
+  // CDBL BO statements list share movements without prices, so they cannot be used for profit or loss
+  if (/monthly\s+bo\s+account\s+statement/.test(normalizedText)) {
+    const reason = 'CDBL BO statements have no prices. The file is kept for reference and does not change your profit or loss.';
+    throw new PdfValidationError(`${file.name}: ${reason}`, { code: 'NOT_RECOGNIZED', fileHash, detectedDate: parseBrokerDate(fullText), reason });
+  }
+
   const hasMarketContext =
     matchedKeywords.includes('dse') ||
     matchedKeywords.includes('cse') ||

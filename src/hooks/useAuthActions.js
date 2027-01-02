@@ -1,10 +1,41 @@
 import { validateSignInFields, validateSignUpFields } from '../utils/validation';
 import { DEMO_ACCOUNT } from '../demoData';
 import { STORAGE_SESSION_KEY } from '../constants/storageKeys';
-import { signIn, signUp, exportBackup, importBackup, signOut } from '../storage.js';
+import { signIn, signUp, exportBackup, importBackup, signOut, ensureDemoAccount } from '../storage.js';
 
 export function useAuthActions(ctx) {
-  const { currentUser, loadWorkspaceData, loginEmail, loginPassword, setAuthError, setAuthMode, setCurrentUser, setImportedHashes, setIsAuthLoading, setLoginEmail, setLoginPassword, setLoginTouched, setMarketPrices, setPdfsByDate, setSelectedChartSymbol, setSelectedDate, setShowLeftPdf, setSignupBoId, setSignupClientCode, setSignupEmail, setSignupName, setSignupPassword, setSignupTouched, setStatementSnapshots, setTrades, setUploadStatus, signupBoId, signupBrokerage, signupClientCode, signupEmail, signupName, signupPassword, syncWorkspaceToCloud, workspaceReadyRef } = ctx;
+  const { currentUser, loadWorkspaceData, loginEmail, loginPassword, setAuthError, setAuthMode, setCurrentUser, setImportedHashes, setIsAuthLoading, setLoginEmail, setLoginPassword, setLoginTouched, setMarketPrices, setPdfsByDate, setSelectedChartSymbol, setSelectedDate, setShowLeftPdf, setSignupBoId, setSignupClientCode, setSignupEmail, setSignupName, setSignupPassword, setSignupTouched, setStatementSnapshots, setTrades, setUploadStatus, signupBoId, signupBrokerage, signupClientCode, signupEmail, signupName, signupPassword, setSearchQuery, setStatusFilter, setSectorFilter, setActiveTab, syncWorkspaceToCloud, workspaceReadyRef } = ctx;
+
+  const enterDemo = async () => {
+    await ensureDemoAccount();
+    const { password, ...profile } = DEMO_ACCOUNT;
+    localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(profile));
+    setCurrentUser(profile);
+    await loadWorkspaceData(profile);
+    setLoginEmail('');
+    setLoginPassword('');
+    setLoginTouched({});
+  };
+
+  // One-click demo from the sign-in screen
+  const handleDemoLogin = async () => {
+    setAuthError('');
+    setIsAuthLoading(true);
+    try {
+      await enterDemo();
+    } catch (err) {
+      setAuthError(`Demo could not start: ${err.message}`);
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  const handleResetDemo = async () => {
+    if (!window.confirm('Reset the demo account to its original one-year data?')) return;
+    await ensureDemoAccount(true);
+    await loadWorkspaceData(currentUser);
+    setUploadStatus({ type: 'success', message: 'Demo data restored.' });
+  };
 
   const handleSignIn = async (e) => {
       e.preventDefault();
@@ -22,12 +53,7 @@ export function useAuthActions(ctx) {
 
       try {
         if (emailTrimmed === DEMO_ACCOUNT.email.toLowerCase() && loginPassword === DEMO_ACCOUNT.password) {
-          localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(DEMO_ACCOUNT));
-          setCurrentUser(DEMO_ACCOUNT);
-          await loadWorkspaceData(DEMO_ACCOUNT);
-          setLoginEmail('');
-          setLoginPassword('');
-          setLoginTouched({});
+          await enterDemo();
           return;
         }
 
@@ -163,7 +189,13 @@ export function useAuthActions(ctx) {
       setUploadStatus(null);
       setShowLeftPdf(false);
       setSelectedChartSymbol(null);
+      setMarketPrices({});
+      setImportedHashes([]);
+      setSearchQuery('');
+      setStatusFilter('ALL');
+      setSectorFilter('ALL');
+      setActiveTab('full');
     };
 
-  return { handleSignIn, handleSignUp, handleBackupExport, handleBackupImport, handleLogout };
+  return { handleDemoLogin, handleResetDemo, handleSignIn, handleSignUp, handleBackupExport, handleBackupImport, handleLogout };
 }

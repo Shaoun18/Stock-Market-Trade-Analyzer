@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
-import { computeSummaryShareBreakdown } from '../utils/portfolioCalc.js';
+import { computeSummaryShareBreakdown, computeFullShareHoldings } from '../utils/portfolioCalc.js';
 
 export function useSummaryCalculations(ctx) {
-  const { calendarMonth, commRate, customEndDate, customStartDate, fullShareHoldings, markedTradeDates, pdfsByDate, portfolioSummary, searchQuery, selectedChartSymbol, selectedDate, setActiveTab, setIsCalendarOpen, setSelectedDate, setSelectedPdfId, summaryFilter, summaryTradeTypeFilter, trades } = ctx;
+  const { calendarMonth, commRate, customEndDate, customStartDate, fullShareHoldings, markedTradeDates, marketPrices, statementSnapshots, pdfsByDate, portfolioSummary, searchQuery, selectedChartSymbol, selectedDate, setActiveTab, setIsCalendarOpen, setSelectedDate, setSelectedPdfId, summaryFilter, summaryTradeTypeFilter, trades } = ctx;
 
   const perDayTrades = useMemo(() => {
       return trades.filter((tr) => {
@@ -43,8 +43,15 @@ export function useSummaryCalculations(ctx) {
       });
     }, [trades, searchQuery, summaryFilter, customStartDate, customEndDate, summaryAnchorDate]);
 
+  // Realized profit of every sale, from the complete history (independent of the selected date and search)
+  const salesById = useMemo(() => {
+    const newest = Object.keys(statementSnapshots).sort().pop();
+    const rows = computeFullShareHoldings({ asOfPrices: marketPrices, asOfTrades: trades, commRate, latestStatementSnapshot: newest ? statementSnapshots[newest] : null, searchQuery: '' });
+    return Object.fromEntries(rows.flatMap((r) => r.sales || []).map((s) => [s.id, s]));
+  }, [trades, marketPrices, statementSnapshots, commRate]);
+
   // Share-wise summary inside the selected range (1M, 1Y, or Custom) + Sold Share button filter
-  const summaryShareBreakdown = useMemo(() => computeSummaryShareBreakdown({ commRate, fullShareHoldings, summaryTradeTypeFilter, summaryTrades }), [summaryTrades, fullShareHoldings, summaryTradeTypeFilter]);
+  const summaryShareBreakdown = useMemo(() => computeSummaryShareBreakdown({ commRate, fullShareHoldings, summaryTradeTypeFilter, summaryTrades, salesById }), [summaryTrades, fullShareHoldings, summaryTradeTypeFilter, salesById]);
 
   const summaryStats = useMemo(() => {
       const buys = summaryTrades.filter((t) => t.type === 'BUY');
@@ -97,5 +104,5 @@ export function useSummaryCalculations(ctx) {
 
   const isMarketGain = portfolioSummary.totalActiveMarketValue >= portfolioSummary.totalActiveCost;
 
-  return { perDayTrades, summaryAnchorDate, summaryTrades, summaryShareBreakdown, summaryStats, activeShareForGraph, calendarDays, handleSelectTradeDate, isMarketGain };
+  return { salesById, perDayTrades, summaryAnchorDate, summaryTrades, summaryShareBreakdown, summaryStats, activeShareForGraph, calendarDays, handleSelectTradeDate, isMarketGain };
 }

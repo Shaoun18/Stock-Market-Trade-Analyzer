@@ -18,16 +18,33 @@ export function getSummaryRange({ filter, anchorDate, customStart, customEnd, tr
   return { start: toKey(start), end: toKey(end), label: filter === '1Y' ? 'Last 1 Year' : 'Last 1 Month' };
 }
 
-const TYPE_LABEL = { ALL: 'All shares', BOUGHT: 'Bought shares', SOLD: 'Sold shares' };
+const TYPE_LABEL = { ALL: 'All shares', BUY: 'Bought shares', SOLD: 'Sold shares' };
 
 /** Turns the on-screen summary into the report model used by the PDF template. */
-export function buildSummaryReport({ account = {}, range, tradeTypeFilter = 'ALL', stats, rows, commRateLabel, generatedAt = new Date() }) {
+export function buildSummaryReport({ account = {}, range, tradeTypeFilter = 'ALL', stats, rows, commRateLabel, allTrades = [], generatedAt = new Date() }) {
   const sorted = [...rows].sort((a, b) => a.instrument.localeCompare(b.instrument));
   const realized = sorted.reduce((a, r) => a + (r.soldQty > 0 ? r.realizedNetProfit : 0), 0);
   const commission = sorted.reduce((a, r) => a + r.totalComm, 0);
   const signed = (n) => `${n >= 0 ? '+' : '-'}${money(Math.abs(n))}`;
 
+  // Share movement ledger (opening balance, each buy/sell, closing balance), like a BO account statement
+  const ledger = [];
+  for (const share of sorted.map((r) => r.instrument)) {
+    const own = allTrades.filter((t) => t.instrument.toUpperCase() === share).sort((a, b) => a.date.localeCompare(b.date));
+    const sign = (t) => (t.type === 'BUY' ? 1 : -1) * Number(t.qty);
+    let balance = own.filter((t) => range.start && t.date < range.start).reduce((a, t) => a + sign(t), 0);
+    ledger.push([share, range.start || '-', 'Opening balance', '', String(balance), '-']);
+    for (const t of own.filter((x) => (!range.start || x.date >= range.start) && (!range.end || x.date <= range.end))) {
+      balance += sign(t);
+      ledger.push(['', t.date, `${t.type === 'BUY' ? 'Buy' : 'Sell'} at Tk. ${money(t.type === 'BUY' ? t.buyPrice : t.sellPrice)}`, String(t.qty), String(balance), t.type === 'BUY' ? 'CR' : 'DR']);
+    }
+    ledger.push(['', range.end || '-', 'Closing balance', '', String(balance), '-']);
+  }
+
   return {
+    brokerage: account.brokerage || 'DSE Portfolio',
+    ledgerColumns: ['Share', 'Date', 'Particulars', 'Qty', 'Balance', 'CR / DR'],
+    ledger,
     title: 'Buying & Selling Summary',
     account: [
       ['Investor', account.name || '-'],

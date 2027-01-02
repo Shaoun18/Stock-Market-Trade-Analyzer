@@ -1,7 +1,7 @@
-import { STORAGE_TRADES_PREFIX, STORAGE_MKT_PREFIX, STORAGE_STMT_PREFIX, STORAGE_HASH_PREFIX, STORAGE_PDF_MAP_PREFIX, STORAGE_SESSION_KEY, STORAGE_USERS_KEY, STORAGE_DEMO_VERSION_KEY } from '../constants/storageKeys';
-import { saveWorkspace, loadWorkspace } from '../storage.js';
+import { STORAGE_SESSION_KEY } from '../constants/storageKeys';
+import { saveWorkspace, loadWorkspace, ensureDemoAccount, isDemo } from '../storage.js';
 import { useEffect } from 'react';
-import { DEMO_ACCOUNT, DEMO_DATA_VERSION, INITIAL_DEMO_TRADES, DEMO_MARKET_PRICES, DEMO_STATEMENT_SNAPSHOTS } from '../demoData';
+import { DEMO_ACCOUNT } from '../demoData';
 
 export function useWorkspaceSync(ctx) {
   const { setAuthError, setCurrentUser, setImportedHashes, setLoadError, setMarketPrices, setPdfsByDate, setSelectedDate, setSelectedPdfId, setStatementSnapshots, setTrades, workspaceReadyRef } = ctx;
@@ -31,17 +31,8 @@ export function useWorkspaceSync(ctx) {
       nextPdfMeta,
       nextSnapshots
     ) => {
-      // Demo accounts keep their data in the browser (localStorage)
-      // Never push data to the server before it has been loaded successfully (prevents overwriting with an empty workspace)
-      if (uid && !uid.startsWith('demo-') && !workspaceReadyRef.current) return;
-
-      if (uid && uid.startsWith('demo-')) {
-        localStorage.setItem(STORAGE_TRADES_PREFIX + uid, JSON.stringify(nextTrades));
-        localStorage.setItem(STORAGE_MKT_PREFIX + uid, JSON.stringify(nextMarketPrices));
-        localStorage.setItem(STORAGE_STMT_PREFIX + uid, JSON.stringify(nextSnapshots || {}));
-        localStorage.setItem(STORAGE_HASH_PREFIX + uid, JSON.stringify(nextHashes));
-        return;
-      }
+      // Never write before the data has been loaded successfully (prevents overwriting with an empty workspace)
+      if (!workspaceReadyRef.current) return;
 
       const serializablePdfMeta = {};
       for (const [dt, list] of Object.entries(nextPdfMeta || {})) {
@@ -77,20 +68,12 @@ export function useWorkspaceSync(ctx) {
       workspaceReadyRef.current = false;
       setLoadError('');
       try {
-        if (uid.startsWith('demo-')) {
-          loadedTrades = JSON.parse(localStorage.getItem(STORAGE_TRADES_PREFIX + uid) || '[]');
-          loadedMkt = JSON.parse(localStorage.getItem(STORAGE_MKT_PREFIX + uid) || '{}');
-          loadedPdfs = normalizePdfMap(JSON.parse(localStorage.getItem(STORAGE_PDF_MAP_PREFIX + uid) || '{}'));
-          loadedSnapshots = JSON.parse(localStorage.getItem(STORAGE_STMT_PREFIX + uid) || '{}');
-          setImportedHashes(JSON.parse(localStorage.getItem(STORAGE_HASH_PREFIX + uid) || '[]'));
-        } else {
-          const data = await loadWorkspace(uid);
-          loadedTrades = data.trades || [];
-          loadedMkt = data.marketPrices || {};
-          loadedPdfs = normalizePdfMap(data.pdfsByDate || {});
-          loadedSnapshots = data.statementSnapshots || {};
-          setImportedHashes(Array.isArray(data.importedHashes) ? data.importedHashes : []);
-        }
+        const data = await loadWorkspace(uid);
+        loadedTrades = data.trades || [];
+        loadedMkt = data.marketPrices || {};
+        loadedPdfs = normalizePdfMap(data.pdfsByDate || {});
+        loadedSnapshots = data.statementSnapshots || {};
+        setImportedHashes(Array.isArray(data.importedHashes) ? data.importedHashes : []);
         workspaceReadyRef.current = true;
       } catch (err) {
         console.error('Storage load error:', err);
@@ -124,37 +107,28 @@ export function useWorkspaceSync(ctx) {
     };
 
   useEffect(() => {
-      const existingUsersRaw = localStorage.getItem(STORAGE_USERS_KEY);
-      let users = existingUsersRaw ? JSON.parse(existingUsersRaw) : [];
+      // Remove demo data that older versions kept in localStorage (it included the demo password)
+      Object.keys(localStorage)
+        .filter((k) => k === 'dse_tracker_users_v6' || k === 'dse_tracker_demo_version' || /^dse_tracker_(trades|mkt|stmt|hashes|pdf_map)_v\d_demo-/.test(k))
+        .forEach((k) => localStorage.removeItem(k));
 
-      users = users.filter((u) => u.uid !== 'demo-shaoun-br8576');
-      const tanvirExists = users.some((u) => u.email.toLowerCase() === DEMO_ACCOUNT.email.toLowerCase());
-      if (!tanvirExists) {
-        users.push(DEMO_ACCOUNT);
-      }
-      localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(users));
-
-      // Demo data (trades + market prices + portfolio statement): replaced automatically when the demo version changes
-      if (localStorage.getItem(STORAGE_DEMO_VERSION_KEY) !== DEMO_DATA_VERSION) {
-        const du = DEMO_ACCOUNT.uid;
-        localStorage.setItem(STORAGE_TRADES_PREFIX + du, JSON.stringify(INITIAL_DEMO_TRADES));
-        localStorage.setItem(STORAGE_MKT_PREFIX + du, JSON.stringify(DEMO_MARKET_PRICES));
-        localStorage.setItem(STORAGE_STMT_PREFIX + du, JSON.stringify(DEMO_STATEMENT_SNAPSHOTS));
-        localStorage.setItem(STORAGE_PDF_MAP_PREFIX + du, JSON.stringify({}));
-        localStorage.setItem(STORAGE_HASH_PREFIX + du, JSON.stringify([]));
-        localStorage.setItem(STORAGE_DEMO_VERSION_KEY, DEMO_DATA_VERSION);
-      }
-
-      const savedSession = localStorage.getItem(STORAGE_SESSION_KEY);
-      if (savedSession) {
+      const restore = async () => {
+        const saved = localStorage.getItem(STORAGE_SESSION_KEY);
+        if (!saved) return;
         try {
-          const parsedUser = JSON.parse(savedSession);
-          setCurrentUser(parsedUser);
-          loadWorkspaceData(parsedUser);
+          let user = JSON.parse(saved);
+          if (isDemo(user.uid)) {
+            await ensureDemoAccount();
+            const { password, ...profile } = DEMO_ACCOUNT;
+            user = profile;
+          }
+          setCurrentUser(user);
+          await loadWorkspaceData(user);
         } catch {
           localStorage.removeItem(STORAGE_SESSION_KEY);
         }
-      }
+      };
+      restore();
     }, []);
 
   return { normalizePdfMap, syncWorkspaceToCloud, loadWorkspaceData };

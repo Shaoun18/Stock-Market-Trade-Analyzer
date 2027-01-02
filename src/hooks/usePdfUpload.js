@@ -1,4 +1,5 @@
 import { savePdf } from '../storage.js';
+import { mergeImportedTrades } from '../utils/tradeCsv.js';
 import { STORAGE_SESSION_KEY } from '../constants/storageKeys';
 
 export function usePdfUpload(ctx) {
@@ -22,7 +23,7 @@ export function usePdfUpload(ctx) {
       const storeFile = async (file) => {
         let url = URL.createObjectURL(file);
         let storageKey;
-        if (currentUser?.uid && !currentUser.uid.startsWith('demo-')) {
+        if (currentUser?.uid) {
           try {
             const saved = await savePdf(currentUser.uid, file);
             url = saved.url; // PC: link to the storage/pdfs folder | Mobile: served from IndexedDB
@@ -85,11 +86,9 @@ export function usePdfUpload(ctx) {
               };
               importedCount += 1;
             } else {
-              const existingIds = new Set(workingTrades.map((t) => t.id));
-              const newTrades = result.trades
-                .filter((t) => !existingIds.has(t.id))
-                .map((t) => ({ ...t, sourceDocId: docId })); // link each trade to the document it came from
-              workingTrades = [...workingTrades, ...newTrades];
+              // Same matching rule as CSV import, so a CSV row and its PDF are never counted twice
+              const incoming = result.trades.map((t) => ({ ...t, sourceDocId: docId }));
+              workingTrades = mergeImportedTrades(workingTrades, incoming).merged;
               importedCount += 1;
             }
 

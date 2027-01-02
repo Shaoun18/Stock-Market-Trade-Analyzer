@@ -3,7 +3,7 @@
 export const CSV_HEADER = ['date', 'type', 'symbol', 'group', 'qty', 'price', 'commission'];
 
 export const CSV_TEMPLATE =
-  [CSV_HEADER.join(','), '2026-12-01,BUY,BRACBANK,A,10,66.20,', '2026-12-02,SELL,CITYBANK,A,5,30.10,0.60'].join('\r\n') + '\r\n';
+  [CSV_HEADER.join(','), '2026-12-01,BUY,BRACBANK,A,10,66.20,', '03-December-2026,SELL,BRACBANK,A,5,68.10,1.36'].join('\r\n') + '\r\n';
 
 const escapeCell = (value) => {
   let v = String(value ?? '');
@@ -48,6 +48,15 @@ const isRealDate = (value) => {
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
 };
 
+// Also accepts the broker / CDBL date style, e.g. 25-November-2026 or 25-Nov-2026
+const toIsoDate = (value) => {
+  const m = value.match(/^(\d{1,2})-([A-Za-z]{3,9})-(\d{4})$/);
+  if (!m) return value;
+  const names = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const month = names.findIndex((n) => n === m[2].toLowerCase() || n.slice(0, 3) === m[2].toLowerCase()) + 1;
+  return month ? `${m[3]}-${String(month).padStart(2, '0')}-${m[1].padStart(2, '0')}` : value;
+};
+
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 /** Validates every row; invalid rows are reported with their line number and are never imported. */
@@ -65,7 +74,7 @@ export function parseTradesCsv(text, { commRate = 0.004 } = {}) {
     const line = index + 2;
     if (cells.every((c) => !c.trim())) return;
     const get = (name) => (col[name] >= 0 ? (cells[col[name]] || '').trim() : '');
-    const date = get('date');
+    const date = toIsoDate(get('date'));
     const type = get('type').toUpperCase();
     const symbol = get('symbol').toUpperCase().replace(/^'/, '');
     const group = (get('group') || 'A').toUpperCase();

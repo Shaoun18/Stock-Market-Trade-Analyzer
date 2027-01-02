@@ -1,5 +1,5 @@
 // Offline cache: once opened online, the app keeps working without internet
-const CACHE = 'dse-tracker-v1';
+const CACHE = 'dse-tracker-v2';
 const PRECACHE = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {

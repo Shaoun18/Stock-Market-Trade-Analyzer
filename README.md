@@ -155,27 +155,3 @@ server/index.js              Express API for the PC version
 tests/                       unit and regression tests (npm test)
 docs/                        SYSTEM_DESIGN.md, TEST_REPORT.md, CLOUD_ARCHITECTURE_PLAN.md
 ```
-
-## Testing
-
-```bash
-npm test        # runs the unit and regression tests (Vitest)
-```
-
-See `docs/TEST_REPORT.md` for what was tested and what is still untested.
-
-## Troubleshooting (PC version)
-
-- **"Cannot reach the local server" / `NetworkError when attempting to fetch resource`** on the login page: the API server is not reachable.
-  1. Start it with `npm run server` and keep that terminal open. You should see `Local PostgreSQL & PDF Storage Server running`.
-  2. Make sure PostgreSQL is running and the `dse_tracker` database exists (see setup above).
-  3. If the server prints a PostgreSQL error, fix the password in `server/index.js` (or set `PGPASSWORD`).
-  4. The PC build only works together with a local server. A public deployment (for example on Vercel) cannot reach a server on your PC, so host the **mobile build** there instead (`npm run build:mobile`, output folder `dist-mobile`).
-
-## Changelog
-
-See [Changelog.md](Changelog.md).
-
-## License
-
-MIT. See [LICENSE.txt](LICENSE.txt).

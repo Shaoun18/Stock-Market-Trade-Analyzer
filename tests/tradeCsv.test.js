@@ -6,7 +6,7 @@ describe('CSV import', () => {
     const { trades, errors } = parseTradesCsv(CSV_TEMPLATE, { commRate: 0.004 });
     expect(errors).toEqual([]);
     expect(trades[0]).toMatchObject({ type: 'BUY', instrument: 'BRACBANK', qty: 10, buyPrice: 66.2, commission: 2.65, netTotal: 664.65 });
-    expect(trades[1]).toMatchObject({ type: 'SELL', sellPrice: 30.1, commission: 0.6, netTotal: 149.9 });
+    expect(trades[1]).toMatchObject({ type: 'SELL', sellPrice: 68.1, commission: 1.36, netTotal: 339.14 });
   });
   it('rejects invalid rows with their line number and keeps the good ones', () => {
     const { trades, errors } = parseTradesCsv('date,type,symbol,qty,price\n2026-12-01,BUY,AAA,5,10\n2026-02-30,BUY,AAA,5,10\n2026-12-01,HOLD,AAA,5,10\n2026-12-01,BUY,AAA,-1,10\n');

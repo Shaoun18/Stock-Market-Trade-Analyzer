@@ -2,17 +2,38 @@
 
 All notable changes to this project are listed here. Versions follow semantic versioning.
 
+### 1.1.1
+
+**Added**
+
+- Demo account with one year (2026) of trades, weekly statements and two sample PDFs; one-click "Explore demo" and "Reset demo".
+- New PDF report: brokerage watermark and monogram, share movement ledger.
+- CSV import accepts dates like 25-November-2026 and warns about selling more than held.
+- Playwright tests and QA documents, shipped separately in the QA package.
+
+**Fixed**
+
+- Profit/loss now uses the weighted moving average cost.
+- "Bought Shares" filter now applies to exports.
+- Demo supports PDF upload, backup and restore in both versions.
+- Filters reset on logout; server requires 8-character passwords and a 16-digit BO ID.
+- Sector chips, share name lists and totals now follow the Current / Sold Out filter.
+- CDBL BO statements get a clear message instead of being misread.
+
 ### 1.1.0
 
 **Added**
+
 - **Export (Buying & Selling Summary):** a PDF report for the range and filter on screen (investor details, totals, per-share table, commission, realized profit/loss, page numbers), and a CSV export of the same trades.
 - **Import (Buying & Selling Summary):** import trades from CSV using a downloadable template. Every row is validated, you confirm before anything is saved, and trades that already exist are skipped.
 - **Calendar profit/loss markers:** a green ▲ or red ▼ on each day that has a Portfolio Statement, with monthly counts. Switch between "Total" (the statement's total net gain/loss) and "Daily change" (compared with the previous statement).
 
 **Changed**
+
 - The warning shown when the share table does not add up to the statement total now also mentions trades that the statement does not include.
 
 **Notes**
+
 - Exported CSV text cells are protected against spreadsheet formula injection.
 - The PDF libraries load only when you export.
 
@@ -39,10 +60,12 @@ All notable changes to this project are listed here. Versions follow semantic ve
 - Improved: PDF record IDs are generated with `crypto.randomUUID()` instead of `Math.random()`.
 
 ### 1.0.1
+
 - Fixed: the calendar is no longer covered by the table header (the table now has its own stacking layer).
 - Fixed: PC login could fail with a network error when the browser resolved `localhost` to IPv6 or Vite ran on a port other than 5173. The server now listens on IPv4 and IPv6 loopback and accepts any local port.
 - Improved: a clear message is shown when the local server cannot be reached.
 - Improved: PDF record IDs are generated with `crypto.randomUUID()` instead of `Math.random()`.
 
 ### 1.0.0
+
 - First release: PC version (PostgreSQL) and mobile version (PWA), PDF import, portfolio tables, KPI cards, backup and restore.

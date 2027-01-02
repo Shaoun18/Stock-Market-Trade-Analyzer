@@ -38,6 +38,7 @@ export function useImportExport(ctx) {
         trades: summaryTrades
       }),
       tradeTypeFilter: summaryTradeTypeFilter,
+      allTrades: trades,
       stats: summaryStats,
       rows: summaryShareBreakdown,
       commRateLabel
@@ -62,7 +63,7 @@ export function useImportExport(ctx) {
   };
 
   const handleExportSummaryCsv = () => {
-    const wanted = summaryTradeTypeFilter === 'BOUGHT' ? 'BUY' : summaryTradeTypeFilter === 'SOLD' ? 'SELL' : null;
+    const wanted = summaryTradeTypeFilter === 'BUY' ? 'BUY' : summaryTradeTypeFilter === 'SOLD' ? 'SELL' : null;
     const list = wanted ? summaryTrades.filter((t) => t.type === wanted) : summaryTrades;
     if (list.length === 0) {
       setTransferStatus({ type: 'error', message: 'There are no trades in this range to export.' });
@@ -96,8 +97,15 @@ export function useImportExport(ctx) {
       });
       return;
     }
+    const held = {};
+    const oversold = new Set();
+    for (const t of [...merged].sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type))) {
+      held[t.instrument] = (held[t.instrument] || 0) + (t.type === 'BUY' ? 1 : -1) * Number(t.qty);
+      if (held[t.instrument] < 0) oversold.add(t.instrument);
+    }
     const question =
       `Import ${added} new trade(s)?` +
+      (oversold.size ? `\nWarning: more shares sold than bought in the stored history for ${[...oversold].join(', ')}.` : '') +
       (duplicates ? `\n${duplicates} trade(s) already stored will be skipped.` : '') +
       (errors.length ? `\n${errors.length} invalid row(s) will be ignored (${problemText}).` : '');
     if (!window.confirm(question)) return;

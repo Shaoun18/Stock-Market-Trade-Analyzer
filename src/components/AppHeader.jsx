@@ -1,8 +1,8 @@
 import { TrendingUp, EyeOff, Eye, Download, Upload, LogOut } from 'lucide-react';
-import { APP_MODE } from '../storage.js';
+import { APP_MODE, isDemo } from '../storage.js';
 
 export default function AppHeader({ ctx }) {
-  const { currentUser, handleBackupExport, handleBackupImport, handleLogout, hasAnyUploadedPdf, pdfsForSelectedDate, setShowLeftPdf, showLeftPdf } = ctx;
+  const { currentUser, handleBackupExport, handleBackupImport, handleLogout, handleResetDemo, hasAnyUploadedPdf, pdfsForSelectedDate, setShowLeftPdf, showLeftPdf } = ctx;
   return (
   <header className="w-full bg-[#0B2B4C] text-white px-3 sm:px-6 lg:px-10 py-2.5 lg:py-3.5 shadow-md sticky top-0 z-30">
           <div className="w-full flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
@@ -50,7 +50,7 @@ export default function AppHeader({ ctx }) {
                 <span>{APP_MODE === 'mobile' ? 'Mobile Offline Mode' : 'PostgreSQL Local PC Mode'}</span>
               </div>
   
-              {APP_MODE === 'mobile' && currentUser && !currentUser.uid.startsWith('demo-') && (
+              {(APP_MODE === 'mobile' || isDemo(currentUser.uid)) && (
                 <>
                   <button
                     type="button"
@@ -70,6 +70,15 @@ export default function AppHeader({ ctx }) {
                     <input type="file" accept="application/json,.json" className="hidden" onChange={handleBackupImport} />
                   </label>
                 </>
+              )}
+              {isDemo(currentUser.uid) && (
+                <button
+                  type="button"
+                  onClick={handleResetDemo}
+                  className="px-3 py-2 rounded-xl bg-amber-400 text-[#0B2B4C] text-xs font-bold"
+                >
+                  Reset demo
+                </button>
               )}
               <button
                 type="button"

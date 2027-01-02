@@ -1,13 +1,9 @@
-import { SECTOR_MAP } from './sectors';
+import { SECTOR_MAP } from './sectors.js';
 
-// ---------------------------------------------------------------
-// Demo account (all trade dates fall on Sunday-Thursday, like the real DSE/CSE trading week): every number below is computed programmatically from the trade list,
-// so Holdings, Market Value, Profit/Loss and Cash Balance always reconcile with each other.
-// Commission: 0.40% on every buy and sell.
-// ---------------------------------------------------------------
-
-// Bump this version whenever the demo data changes so existing browsers pick up the new data automatically
-export const DEMO_DATA_VERSION = 'demo-v5';
+// One year (2026) of deterministic demo data: Sunday-Thursday trades and a Portfolio Statement every Thursday.
+// Cost basis is the weighted moving average, the same method the app uses.
+// Bump the version whenever this data changes so existing browsers are re-seeded.
+export const DEMO_DATA_VERSION = 'demo-v6';
 
 export const DEMO_ACCOUNT = {
   uid: 'demo-tanvir-l84419',
@@ -17,166 +13,123 @@ export const DEMO_ACCOUNT = {
   brokerage: 'LankaBangla Securities Ltd.',
   email: 'tanvir@lankabangla.demo',
   password: 'password123',
-  depositAmount: 150000
+  depositAmount: 500000
 };
 
 const COMM = 0.004;
 const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
-const STATEMENT_DATE = '2026-11-26';
-const DEMO_DEPOSIT = 150000;
 
-// [date, type, symbol, group, qty, price]
-const RAW_TRADES = [
-  ['2026-11-10', 'BUY', 'BRACBANK', 'A', 100, 64.5],
-  ['2026-11-10', 'BUY', 'CITYBANK', 'A', 200, 28.4],
-  ['2026-11-10', 'BUY', 'SQURPHARMA', 'A', 50, 212.3],
-  ['2026-11-12', 'BUY', 'GP', 'A', 20, 301.0],
-  ['2026-11-12', 'BUY', 'ROBI', 'A', 100, 29.8],
-  ['2026-11-15', 'BUY', 'SHARPIND', 'Z', 500, 12.1],
-  ['2026-11-15', 'BUY', 'BDTHAIFOOD', 'B', 300, 18.9],
-  ['2026-11-17', 'BUY', 'BSRMSTEEL', 'A', 60, 94.2],
-  ['2026-11-17', 'BUY', 'DUTCHBANGL', 'A', 150, 47.6],
-  ['2026-11-18', 'SELL', 'SHARPIND', 'Z', 500, 13.6], // fully sold (profit)
-  ['2026-11-19', 'BUY', 'BRACBANK', 'A', 50, 66.2],
-  ['2026-11-19', 'SELL', 'ROBI', 'A', 40, 30.9], // partial sale
-  ['2026-11-22', 'BUY', 'BSC', 'A', 40, 114.5],
-  ['2026-11-23', 'SELL', 'BDTHAIFOOD', 'B', 300, 18.1], // fully sold (loss)
-  ['2026-11-24', 'BUY', 'LHB', 'A', 120, 56.8],
-  ['2026-11-24', 'SELL', 'CITYBANK', 'A', 100, 30.2], // partial sale
-  ['2026-11-25', 'BUY', 'NAVANAPHAR', 'B', 80, 44.3],
-  ['2026-11-26', 'BUY', 'TITASGAS', 'A', 100, 24.2]
+// symbol, group, starting price
+const SHARES = [
+  ['BRACBANK', 'A', 58], ['CITYBANK', 'A', 26], ['SQURPHARMA', 'A', 212], ['GP', 'A', 300], ['ROBI', 'A', 29],
+  ['BSRMSTEEL', 'A', 92], ['DUTCHBANGL', 'A', 47], ['BSC', 'A', 112], ['LHB', 'A', 56], ['NAVANAPHAR', 'B', 44],
+  ['TITASGAS', 'A', 24], ['SHARPIND', 'Z', 14], ['BDTHAIFOOD', 'B', 19], ['BXPHARMA', 'A', 118]
 ];
 
-// Latest market prices (for fully sold shares: the last sell price)
-const LATEST_PRICES = {
-  BRACBANK: 67.4,
-  CITYBANK: 29.6,
-  SQURPHARMA: 208.5,
-  GP: 296.4,
-  ROBI: 29.1,
-  BSRMSTEEL: 96.8,
-  DUTCHBANGL: 49.3,
-  BSC: 112.9,
-  LHB: 58.4,
-  NAVANAPHAR: 43.1,
-  TITASGAS: 24.0
-};
+function buildDemo() {
+  let seed = 20260101;
+  const rand = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  const prices = Object.fromEntries(SHARES.map(([s, , p]) => [s, p]));
+  const groups = Object.fromEntries(SHARES.map(([s, g]) => [s, g]));
+  const pool = {};
+  const trades = [];
+  const snapshots = {};
+  let cash = DEMO_ACCOUNT.depositAmount;
+  let realized = 0;
 
-export const INITIAL_DEMO_TRADES = RAW_TRADES.map(([date, type, instrument, group, qty, price], i) => {
-  const gross = r2(qty * price);
-  const commission = r2(gross * COMM);
-  return {
-    id: `demo-${date}-${instrument}-${type}-${qty}-${i}`,
-    date,
-    type,
-    instrument,
-    group,
-    qty,
-    buyPrice: type === 'BUY' ? price : 0,
-    sellPrice: type === 'SELL' ? price : 0,
-    grossAmount: gross,
-    commission,
-    netTotal: type === 'BUY' ? r2(gross + commission) : r2(gross - commission),
-    sourcePdf: `Demo_Trade_Confirmation_${date}.pdf`
-  };
-});
-
-function buildDemoPortfolio() {
-  const bySymbol = {};
-  let cash = DEMO_DEPOSIT;
-  let totalRealized = 0;
-
-  for (const tr of INITIAL_DEMO_TRADES) {
-    const s = (bySymbol[tr.instrument] ||= {
-      group: tr.group,
-      boughtQty: 0,
-      buyCostWithComm: 0,
-      remaining: 0,
-      realized: 0
-    });
-    if (tr.type === 'BUY') {
-      const cost = tr.grossAmount + tr.commission;
-      s.boughtQty += tr.qty;
-      s.buyCostWithComm += cost;
-      s.remaining += tr.qty;
-      cash -= cost;
+  const add = (date, type, sym, qty) => {
+    const price = prices[sym];
+    const gross = r2(qty * price);
+    const commission = r2(gross * COMM);
+    const p = (pool[sym] ||= { qty: 0, cost: 0 });
+    if (type === 'BUY') {
+      p.qty += qty;
+      p.cost += gross + commission;
+      cash -= gross + commission;
     } else {
-      const avg = s.buyCostWithComm / s.boughtQty;
-      const net = tr.grossAmount - tr.commission;
-      s.realized += net - tr.qty * avg;
-      s.remaining -= tr.qty;
-      cash += net;
+      const removed = (p.cost / p.qty) * qty;
+      realized += gross - commission - removed;
+      p.qty -= qty;
+      p.cost = p.qty ? p.cost - removed : 0;
+      cash += gross - commission;
     }
-  }
-
-  const holdings = [];
-  const marketPrices = {};
-  let totalCost = 0;
-  let totalMv = 0;
-
-  for (const [symbol, s] of Object.entries(bySymbol)) {
-    totalRealized += s.realized;
-    if (s.remaining <= 0) continue;
-    const avg = s.buyCostWithComm / s.boughtQty;
-    const cost = s.remaining * avg;
-    const price = LATEST_PRICES[symbol];
-    const mv = r2(s.remaining * price);
-    marketPrices[symbol] = price;
-    totalCost += cost;
-    totalMv += mv;
-    holdings.push({
-      instrument: symbol,
-      group: s.group,
-      qty: s.remaining,
-      salableQty: s.remaining,
-      avgCostWithComm: r2(avg),
-      totalCostWithComm: r2(cost),
-      marketPrice: price,
-      marketValue: mv,
-      unrealizedGainLoss: r2(mv - cost)
+    trades.push({
+      id: `demo-${date}-${sym}-${type}-${trades.length}`,
+      date, type, instrument: sym, group: groups[sym], qty,
+      buyPrice: type === 'BUY' ? price : 0,
+      sellPrice: type === 'SELL' ? price : 0,
+      grossAmount: gross, commission,
+      netTotal: r2(type === 'BUY' ? gross + commission : gross - commission),
+      sourcePdf: 'Demo data'
     });
-  }
-
-  const unrealized = r2(totalMv - totalCost);
-  const realized = r2(totalRealized);
-
-  // Sector Wise Investment (like the statement): total cost per sector
-  const sectorTotals = {};
-  for (const h of holdings) {
-    const sec = SECTOR_MAP[h.instrument] || 'MISCELLANEOUS';
-    sectorTotals[sec] = (sectorTotals[sec] || 0) + h.totalCostWithComm;
-  }
-  const sectors = Object.entries(sectorTotals)
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, amount]) => ({ name, amount: r2(amount), pct: r2((amount / totalCost) * 100) }));
-
-  // Cash Dividend Receivable (demo data)
-  const cashDividends = [
-    { symbol: 'SQURPHARMA', paymentDate: '2027-01-28', recordDate: '2026-11-24', holding: 50, amount: 100.0 },
-    { symbol: 'CITYBANK', paymentDate: '2027-01-20', recordDate: '2026-11-25', holding: 100, amount: 50.0 }
-  ];
-
-  const snapshot = {
-    date: STATEMENT_DATE,
-    sectors,
-    cashDividends,
-    cashDividendTotal: r2(cashDividends.reduce((a, d) => a + d.amount, 0)),
-    holdings,
-    totalDeposit: DEMO_DEPOSIT,
-    ledgerBalance: r2(cash),
-    availableBalance: r2(cash),
-    purchasePower: r2(cash),
-    statementRealized: realized,
-    statementUnrealized: unrealized,
-    statementNetGain: r2(realized + unrealized),
-    statementTotalCost: r2(totalCost),
-    statementTotalMarketValue: r2(totalMv)
   };
 
-  return { snapshot, marketPrices };
+  const snapshot = (date) => {
+    const holdings = Object.entries(pool)
+      .filter(([, p]) => p.qty > 0)
+      .map(([sym, p]) => {
+        const marketValue = r2(p.qty * prices[sym]);
+        return {
+          instrument: sym, group: groups[sym], qty: p.qty, salableQty: p.qty,
+          avgCostWithComm: r2(p.cost / p.qty), totalCostWithComm: r2(p.cost),
+          marketPrice: prices[sym], marketValue, unrealizedGainLoss: r2(marketValue - p.cost)
+        };
+      });
+    const cost = holdings.reduce((a, h) => a + h.totalCostWithComm, 0);
+    const mv = holdings.reduce((a, h) => a + h.marketValue, 0);
+    const sectorTotals = {};
+    for (const h of holdings) {
+      const s = SECTOR_MAP[h.instrument] || 'MISCELLANEOUS';
+      sectorTotals[s] = (sectorTotals[s] || 0) + h.totalCostWithComm;
+    }
+    const cashDividends = holdings.slice(0, 3).map((h, i) => ({
+      symbol: h.instrument, recordDate: date, paymentDate: `2027-0${i + 1}-20`, holding: h.qty, amount: r2(h.qty * (1.5 + i))
+    }));
+    snapshots[date] = {
+      date, holdings,
+      sectors: Object.entries(sectorTotals).sort((a, b) => b[1] - a[1])
+        .map(([name, amount]) => ({ name, amount: r2(amount), pct: cost ? r2((amount / cost) * 100) : 0 })),
+      cashDividends,
+      cashDividendTotal: r2(cashDividends.reduce((a, d) => a + d.amount, 0)),
+      totalDeposit: DEMO_ACCOUNT.depositAmount,
+      ledgerBalance: r2(cash), availableBalance: r2(cash), purchasePower: r2(cash),
+      statementRealized: r2(realized),
+      statementUnrealized: r2(mv - cost),
+      statementNetGain: r2(r2(realized) + r2(mv - cost)),
+      statementTotalCost: r2(cost),
+      statementTotalMarketValue: r2(mv)
+    };
+  };
+
+  let day = 0;
+  for (let t = Date.UTC(2026, 0, 1); t <= Date.UTC(2026, 11, 31); t += 86400000) {
+    const d = new Date(t);
+    const weekday = d.getUTCDay();
+    if (weekday === 5 || weekday === 6) continue;
+    const date = d.toISOString().slice(0, 10);
+    day += 1;
+    for (const [sym, , base] of SHARES) {
+      const next = prices[sym] * (1 + (rand() - 0.5) * 0.04);
+      prices[sym] = Math.round(Math.min(base * 1.4, Math.max(base * 0.7, next)) * 10) / 10;
+    }
+    if (day % 3 === 1) {
+      const held = Object.keys(pool).filter((s) => pool[s].qty > 0);
+      if (held.length > 3 && rand() < 0.4) {
+        const sym = held[Math.floor(rand() * held.length)];
+        const qty = rand() < 0.45 ? pool[sym].qty : Math.ceil(pool[sym].qty / 2);
+        add(date, 'SELL', sym, qty);
+      } else {
+        const [sym] = SHARES[trades.length < SHARES.length ? trades.length : Math.floor(rand() * SHARES.length)];
+        const qty = Math.max(1, Math.floor((10000 + rand() * 20000) / prices[sym]));
+        if (cash > qty * prices[sym] * (1 + COMM)) add(date, 'BUY', sym, qty);
+      }
+    }
+    if (weekday === 4) snapshot(date);
+  }
+  return { trades, snapshots, prices };
 }
 
-const demoPortfolio = buildDemoPortfolio();
-
-export const DEMO_MARKET_PRICES = demoPortfolio.marketPrices;
-export const DEMO_STATEMENT_SNAPSHOTS = { [STATEMENT_DATE]: demoPortfolio.snapshot };
+const demo = buildDemo();
+export const INITIAL_DEMO_TRADES = demo.trades;
+export const DEMO_STATEMENT_SNAPSHOTS = demo.snapshots;
+export const DEMO_MARKET_PRICES = demo.prices;

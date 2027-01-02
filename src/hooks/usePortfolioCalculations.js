@@ -1,10 +1,10 @@
 import { isAfterSnapshot } from '../utils/snapshotRules.js';
-import { useMemo } from 'react';
+import { useMemo, useEffect } from 'react';
 import { buildSectorMap, OTHER_SECTOR } from '../sectors.js';
-import { computeFullShareHoldings, computePortfolioSummary, computeHoldingsFooter } from '../utils/portfolioCalc.js';
+import { computeFullShareHoldings, computePortfolioSummary, computeHoldingsFooter, computeSectorStats } from '../utils/portfolioCalc.js';
 
 export function usePortfolioCalculations(ctx) {
-  const { asOfPrices, asOfTrades, commRate, latestStatementSnapshot, searchQuery, sectorFilter, statusFilter } = ctx;
+  const { asOfPrices, asOfTrades, commRate, latestStatementSnapshot, searchQuery, sectorFilter, setSectorFilter, statusFilter } = ctx;
 
   // Exact per-share calculation including both the buying and the selling commission
   const fullShareHoldings = useMemo(() => computeFullShareHoldings({ asOfPrices, asOfTrades, commRate, latestStatementSnapshot, searchQuery }), [asOfTrades, asOfPrices, latestStatementSnapshot, searchQuery]);
@@ -58,22 +58,15 @@ export function usePortfolioCalculations(ctx) {
   const sectorOf = (sym) =>
       sectorMap[sym] || buildSectorMap([{ instrument: sym, totalCostWithComm: 0 }], [])[sym] || OTHER_SECTOR;
 
-  const sectorStats = useMemo(() => {
-      const groups = {};
-      for (const r of fullShareHoldings) {
-        const sec = sectorOf(r.instrument);
-        const g = (groups[sec] ||= { name: sec, count: 0, activeCount: 0, invested: 0 });
-        g.count += 1;
-        if (r.remainingQty > 0) {
-          g.activeCount += 1;
-          g.invested += r.activeCost;
-        }
-      }
-      const totalInv = Object.values(groups).reduce((a, g) => a + g.invested, 0);
-      return Object.values(groups)
-        .map((g) => ({ ...g, pct: totalInv > 0 ? (g.invested / totalInv) * 100 : 0 }))
-        .sort((a, b) => b.invested - a.invested);
-    }, [fullShareHoldings, sectorMap]);
+  const sectorStats = useMemo(
+    () => computeSectorStats({ rows: fullShareHoldings, statusFilter, sectorOf }),
+    [fullShareHoldings, sectorMap, statusFilter]
+  );
+
+  // A sector that has no share in the selected status falls back to "All Sectors"
+  useEffect(() => {
+    if (sectorFilter !== 'ALL' && !sectorStats.some((g) => g.name === sectorFilter)) setSectorFilter('ALL');
+  }, [sectorStats, sectorFilter]);
 
   const visibleHoldings = useMemo(() => {
       let rows = fullShareHoldings;

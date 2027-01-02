@@ -109,14 +109,14 @@ export default function AuthScreen({ ctx }) {
                 </button>
               </div>
   
-              <button
+              {/* <button
                 type="button"
                 onClick={handleDemoLogin}
                 disabled={isAuthLoading}
                 className="w-full mb-4 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-[#0B2B4C] text-sm font-bold shadow"
               >
                 ডেমো দেখুন (Explore demo with 1 year of data)
-              </button>
+              </button> */}
 
               {authError && (
                 <div className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-semibold flex items-start gap-2.5">

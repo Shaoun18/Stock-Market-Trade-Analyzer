@@ -65,8 +65,9 @@ export function usePortfolioCalculations(ctx) {
 
   // A sector that has no share in the selected status falls back to "All Sectors"
   useEffect(() => {
-    if (sectorFilter !== 'ALL' && !sectorStats.some((g) => g.name === sectorFilter)) setSectorFilter('ALL');
-  }, [sectorStats, sectorFilter]);
+    // A search only narrows the list for a moment, so it must not change the chosen sector
+    if (!searchQuery && sectorFilter !== 'ALL' && !sectorStats.some((g) => g.name === sectorFilter)) setSectorFilter('ALL');
+  }, [sectorStats, sectorFilter, searchQuery]);
 
   const visibleHoldings = useMemo(() => {
       let rows = fullShareHoldings;

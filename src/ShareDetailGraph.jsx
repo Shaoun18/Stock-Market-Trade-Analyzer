@@ -69,10 +69,7 @@ export default function ShareDetailGraph({ shareRow, onClose }) {
     const plotH = svgHeight - padTop - padBottom;
 
     const coords = points.map((pt, idx) => {
-        const x =
-            points.length === 1
-                ? padLeft + plotW / 2
-                : padLeft + (idx / (points.length - 1)) * plotW;
+        const x = padLeft + (idx / (points.length - 1)) * plotW;
         const y =
             padTop + plotH - ((Number(pt.price) - minPrice) / priceRange) * plotH;
         return { ...pt, x, y };

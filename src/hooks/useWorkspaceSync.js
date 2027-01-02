@@ -108,15 +108,31 @@ export function useWorkspaceSync(ctx) {
 
   useEffect(() => {
       // Remove demo data that older versions kept in localStorage (it included the demo password)
+      // Very old versions also listed real accounts under this key, so only the demo entries are removed
+      try {
+        const users = JSON.parse(localStorage.getItem('dse_tracker_users_v6') || '[]');
+        const real = users.filter((u) => !isDemo(u.uid));
+        if (real.length) localStorage.setItem('dse_tracker_users_v6', JSON.stringify(real));
+        else localStorage.removeItem('dse_tracker_users_v6');
+      } catch {
+        // Unreadable list: leave it untouched
+      }
       Object.keys(localStorage)
-        .filter((k) => k === 'dse_tracker_users_v6' || k === 'dse_tracker_demo_version' || /^dse_tracker_(trades|mkt|stmt|hashes|pdf_map)_v\d_demo-/.test(k))
+        .filter((k) => k === 'dse_tracker_demo_version' || /^dse_tracker_(trades|mkt|stmt|hashes|pdf_map)_v\d_demo-/.test(k))
         .forEach((k) => localStorage.removeItem(k));
 
       const restore = async () => {
         const saved = localStorage.getItem(STORAGE_SESSION_KEY);
         if (!saved) return;
+        let user;
         try {
-          let user = JSON.parse(saved);
+          user = JSON.parse(saved);
+          if (!user?.uid) throw new Error('Invalid session');
+        } catch {
+          localStorage.removeItem(STORAGE_SESSION_KEY);
+          return;
+        }
+        try {
           if (isDemo(user.uid)) {
             await ensureDemoAccount();
             const { password, ...profile } = DEMO_ACCOUNT;
@@ -124,8 +140,10 @@ export function useWorkspaceSync(ctx) {
           }
           setCurrentUser(user);
           await loadWorkspaceData(user);
-        } catch {
-          localStorage.removeItem(STORAGE_SESSION_KEY);
+        } catch (err) {
+          // Keep the session: the failure may be temporary and a reload can recover
+          console.error('Session restore failed:', err);
+          setAuthError('Could not reopen your account. Reload the page to try again.');
         }
       };
       restore();

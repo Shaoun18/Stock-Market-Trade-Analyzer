@@ -2,6 +2,7 @@
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const brokerDate = (iso) => `${iso.slice(8)}-${MONTHS[Number(iso.slice(5, 7)) - 1]}-${iso.slice(0, 4)}`;
 const m = (n) => {
+  n = Math.round(n * 100) / 100 || 0; // never print -0.00 as (0.00)
   const s = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return n < 0 ? `(${s})` : s;
 };
@@ -35,6 +36,13 @@ export function tradeNoteLines(account, date, trades) {
 export function linesToPdf(jsPDF, lines) {
   const doc = new jsPDF({ orientation: 'landscape' });
   doc.setFontSize(10);
-  lines.forEach((line, i) => doc.text(line, 12, 14 + i * 7));
+  const perPage = 27;
+  lines.forEach((line, i) => {
+    if (i && i % perPage === 0) {
+      doc.addPage();
+      doc.setFontSize(10);
+    }
+    doc.text(line, 12, 14 + (i % perPage) * 7);
+  });
   return doc.output('arraybuffer');
 }

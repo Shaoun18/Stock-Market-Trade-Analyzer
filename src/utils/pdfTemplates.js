@@ -114,7 +114,16 @@ export async function renderSummaryReportPdf(model) {
     }
   });
 
-  const notesY = doc.lastAutoTable.finalY + 6;
+  // Notes sit directly under the share table, on whichever page it ends
+  let notesY = doc.lastAutoTable.finalY + 6;
+  if (notesY + model.notes.length * 4 > H - 14) {
+    doc.addPage();
+    notesY = 16;
+  }
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(...GREY);
+  model.notes.forEach((n, i) => doc.text(safeText(n), M, notesY + i * 4));
 
   // Share movement ledger on its own page(s)
   if (model.ledger?.length) {
@@ -138,12 +147,7 @@ export async function renderSummaryReportPdf(model) {
     });
   }
 
-  // Notes, brokerage watermark and page numbers
-  const endY = notesY;
-  doc.setFontSize(7.5);
-  doc.setTextColor(...GREY);
-  doc.setPage(1);
-  if (endY + model.notes.length * 4 <= H - 14) model.notes.forEach((n, i) => doc.text(safeText(n), M, endY + i * 4));
+  // Brokerage watermark and page numbers
   const pages = doc.getNumberOfPages();
   for (let p = 1; p <= pages; p += 1) {
     doc.setPage(p);
